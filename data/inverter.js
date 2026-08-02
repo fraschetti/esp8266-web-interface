@@ -80,6 +80,16 @@ var inverter = {
 			if (replyFunc) replyFunc(this.responseText);
 		}
 
+		// Without these, a request that never completes (e.g. board unreachable)
+		// leaves the caller's replyFunc uncalled forever, which wedges anything
+		// waiting on it (such as ui.refreshInFlight).
+		xmlhttp.onerror = function()
+		{
+			if (replyFunc) replyFunc("");
+		}
+		xmlhttp.ontimeout = xmlhttp.onerror;
+		xmlhttp.timeout = 5000;
+
 		if (repeat)
 			req += "&repeat=" + repeat;
 
@@ -94,6 +104,7 @@ var inverter = {
 
 		inverter.sendCmd(cmd, function(reply) {
 			var params = {};
+			var succeeded = false;
 			try
 			{
 				params = JSON.parse(reply);
@@ -107,18 +118,32 @@ var inverter = {
 						inverter.firmwareVersion = parseFloat(param.value);
 				}
 				paramsCache.failedFetchCount = 0;
+				succeeded = true;
 			}
 			catch(ex)
 			{
-        paramsCache.failedFetchCount += 1;
-        if ( paramsCache.failedFetchCount >= 2 ){
-          ui.showCommunicationErrorBar();
-        }
+				paramsCache.failedFetchCount += 1;
 			}
-			if ( paramsCache.failedFetchCount < 2 )
+
+			// One shared decision instead of independent checks -- these must stay
+			// mutually exclusive, or a failure can show a bar and then immediately
+			// hide it again in the same tick (visible as a flash).
+			if ( succeeded )
 			{
 				ui.hideCommunicationErrorBar();
 			}
+			else if ( paramsCache.failedFetchCount >= 2 )
+			{
+				// Confirmed failure -- try twice before declaring a real problem.
+				ui.showCommunicationErrorBar();
+			}
+			else
+			{
+				// First failure: not confirmed yet, so don't jump to the red error, but
+				// don't go blank either -- keep the neutral "connecting" state up.
+				ui.showConnectingBar();
+			}
+
 			paramsCache.setData(params);
 			if (replyFunc) replyFunc(params);
 		});
@@ -225,23 +250,6 @@ var inverter = {
 		}
 		filesRequest.open("GET", "/list", true);
 		filesRequest.send();
-	},
-
-	/** @brief delete a file from the spiffs filessytem on the esp8266 */
-	deleteFile: function(filename, replyFunc)
-	{
-		var deleteFileRequest = new XMLHttpRequest();
-		deleteFileRequest.onload = function()
-		{
-			var responseJson = JSON.parse(this.responseText);
-			replyFunc(responseJson);
-		}
-		deleteFileRequest.onerror = function()
-		{
-			alert("error");
-		}
-		deleteFileRequest.open("DELETE", "/edit?f=" + filename, true);
-		deleteFileRequest.send();
 	}
 
 
