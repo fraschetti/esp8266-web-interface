@@ -62,6 +62,67 @@ ESP8266HTTPUpdateServer updater;
 File fsUploadFile;
 Ticker sta_tick;
 
+// WIFI POWER MANAGEMENT
+// We always run WIFI_AP_STA, so the SoftAP's own beacon/probe-response duty keeps the radio
+// waking up regardless of sleep type -- these tiers mainly affect the STA side's power draw,
+// not whether the AP stays visible/connectable.
+// Tiers, from most responsive/highest power to least responsive/lowest power:
+//   WIFI_NONE_SLEEP  - during the post-boot warmup window, or while requests are actively coming in
+//   WIFI_MODEM_SLEEP - no request in a while, but not long enough to call it fully idle
+//   WIFI_LIGHT_SLEEP - no request for a long while (covers both "client connected but silent"
+//                      and "nobody connected at all" -- both just look like "no requests" here)
+#define WIFI_POWER_WARMUP_MS     120000UL // stay fully awake for this long after boot regardless of activity
+#define WIFI_POWER_IDLE_MS        30000UL // no request for this long -> allow modem sleep
+#define WIFI_POWER_DEEP_IDLE_MS  120000UL // no request for this long -> allow light sleep
+Ticker wifi_power_tick;
+unsigned long bootMillis = 0;
+unsigned long lastRequestMillis = 0;
+bool hadFirstRequest = false;
+WiFiSleepType_t currentWifiSleepType = WIFI_NONE_SLEEP;
+
+// Called from request handlers that represent real UI activity (polling/page loads).
+// Wakes the radio back up immediately rather than waiting for the next power-tick evaluation.
+void noteClientActivity()
+{
+  lastRequestMillis = millis();
+  hadFirstRequest = true;
+  if (currentWifiSleepType != WIFI_NONE_SLEEP)
+  {
+    WiFi.setSleepMode(WIFI_NONE_SLEEP);
+    currentWifiSleepType = WIFI_NONE_SLEEP;
+  }
+}
+
+// Periodically re-evaluated; only handles winding sleep back DOWN during inactivity --
+// waking back up happens immediately in noteClientActivity() above.
+void wifiPowerManagementTick()
+{
+  unsigned long now = millis();
+  bool warmingUp = !hadFirstRequest && (now - bootMillis < WIFI_POWER_WARMUP_MS);
+  WiFiSleepType_t desiredSleepType;
+
+  if (warmingUp)
+  {
+    desiredSleepType = WIFI_NONE_SLEEP;
+  }
+  else
+  {
+    unsigned long idleMs = now - lastRequestMillis;
+    if (idleMs < WIFI_POWER_IDLE_MS)
+      desiredSleepType = WIFI_NONE_SLEEP;
+    else if (idleMs < WIFI_POWER_DEEP_IDLE_MS)
+      desiredSleepType = WIFI_MODEM_SLEEP;
+    else
+      desiredSleepType = WIFI_LIGHT_SLEEP;
+  }
+
+  if (desiredSleepType != currentWifiSleepType)
+  {
+    WiFi.setSleepMode(desiredSleepType);
+    currentWifiSleepType = desiredSleepType;
+  }
+}
+
 //SWD over ESP8266
 /*
   https://github.com/scanlime/esp8266-arm-swd
@@ -87,6 +148,76 @@ String formatBytes(size_t bytes){
   }
 }
 
+// CACHE VERSIONING
+// data/.cache-version holds "<build_epoch>_vN". build_epoch is written fresh by
+// scripts/generate_cache_version.py before every build (never hand-edited or
+// tracked in git); N is a mutation counter this firmware increments whenever a
+// file is uploaded/deleted/created through /edit, so a runtime file replacement
+// busts caches too, not just a fresh flash. index.html carries this value on
+// every local asset's "?v=" query string (see handleFileRead()'s index.html
+// special case below) and gets a long-lived Cache-Control header whenever a
+// request includes one, since the URL itself is what invalidates the cache.
+const char* CACHE_VERSION_PATH = "/.cache-version";
+const char* CACHE_VERSION_PLACEHOLDER = "__CACHE_VERSION__";
+
+// Format is "<digits>_v<digits>" -- checks the whole shape, not just "is it present",
+// since SPIFFS writes aren't atomic and a power loss mid-write to this file could
+// leave it non-empty but truncated/garbled rather than cleanly missing.
+bool isValidCacheVersion(const String& v){
+  int sep = v.indexOf("_v");
+  if(sep <= 0) return false;
+  String epochPart = v.substring(0, sep);
+  String counterPart = v.substring(sep + 2);
+  if(counterPart.length() == 0) return false;
+  for(unsigned int i = 0; i < epochPart.length(); i++)
+    if(!isDigit(epochPart[i])) return false;
+  for(unsigned int i = 0; i < counterPart.length(); i++)
+    if(!isDigit(counterPart[i])) return false;
+  return true;
+}
+
+String readCacheVersion(){
+  File f = SPIFFS.open(CACHE_VERSION_PATH, "r");
+  String v = f ? f.readString() : String();
+  if(f) f.close();
+  v.trim();
+  // Missing, empty, or malformed (partial write, corruption, etc.) all mean our
+  // own versioning is broken -- a fixed fallback like "0_v0" would be worse than
+  // no caching at all, since every request would resolve to the same value and
+  // get cached forever (immutable, 1-year max-age), silently locking in stale
+  // content across any real changes that happen while it's broken. millis()
+  // changes on every call, so this instead makes every request effectively
+  // uncacheable until the file is restored -- degrading back to today's "no
+  // caching" baseline rather than to something actively wrong.
+  if(!isValidCacheVersion(v)) return "nocache-" + String(millis());
+  return v;
+}
+
+void bumpCacheVersion(){
+  String current = readCacheVersion();
+  String epochPart;
+  long n;
+  if(isValidCacheVersion(current)){
+    int sep = current.indexOf("_v");
+    epochPart = current.substring(0, sep);
+    n = current.substring(sep + 2).toInt();
+  } else {
+    // current is one of readCacheVersion()'s own "nocache-<millis>" fallbacks
+    // (or otherwise unparseable) -- start a fresh, well-formed lineage instead
+    // of appending "_v1" onto text that would never pass validation, which
+    // would leave versioning permanently stuck in the degraded no-caching state
+    // even after a successful write.
+    epochPart = String(millis());
+    n = 0;
+  }
+  n++;
+  File f = SPIFFS.open(CACHE_VERSION_PATH, "w");
+  if(f){
+    f.print(epochPart + "_v" + String(n));
+    f.close();
+  }
+}
+
 String getContentType(String filename){
   if(server.hasArg("download")) return "application/octet-stream";
   else if(filename.endsWith(".htm")) return "text/html";
@@ -106,12 +237,66 @@ String getContentType(String filename){
 
 bool handleFileRead(String path){
   //DBG_OUTPUT_PORT.println("handleFileRead: " + path);
+  noteClientActivity();
   if(path.endsWith("/")) path += "index.html";
+  String filename = path.substring(path.lastIndexOf('/') + 1);
   String contentType = getContentType(path);
+
+  // index.html carries a __CACHE_VERSION__ placeholder in its asset URLs rather
+  // than a value baked in at build time, since files can also change at runtime
+  // via /edit -- so it's never raw-streamed, always read and substituted fresh.
+  // Unlike every other file, it can't be served as a pre-gzipped .gz sibling,
+  // since that would require decompressing before substitution and either
+  // recompressing or serving uncompressed anyway. If this ever needs to shrink,
+  // move __CACHE_VERSION__ out of index.html into a small standalone .js file
+  // (loaded like a normal <script> tag) and substitute into that instead --
+  // index.html itself could then go back to being a plain, gzippable, raw-streamed
+  // static file like everything else.
+  if(filename == "index.html"){
+    File file = SPIFFS.open(path, "r");
+    if(!file) return false;
+
+    String cacheVersion = readCacheVersion();
+    size_t placeholderLen = strlen(CACHE_VERSION_PLACEHOLDER);
+
+    // Streamed line-by-line instead of reading the whole (~20KB+) file into one
+    // String -- on an ESP8266's limited, fragmentation-prone heap, a single
+    // allocation that size is a real risk after long uptime. This only works
+    // because the placeholder always sits inside one HTML attribute value, so
+    // it can never be split across a line break the way it could be split
+    // across an arbitrary fixed-size byte-chunk boundary; if index.html is ever
+    // reformatted so __CACHE_VERSION__ ends up split across a line, this stops
+    // finding it.
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, contentType, "");
+
+    while (file.available()) {
+      String line = file.readStringUntil('\n');
+      if (line.length() >= placeholderLen)
+        line.replace(CACHE_VERSION_PLACEHOLDER, cacheVersion);
+      server.sendContent(line + "\n");
+    }
+
+    file.close();
+    return true;
+  }
+
   String pathWithGz = path + ".gz";
   if(SPIFFS.exists(pathWithGz) || SPIFFS.exists(path)){
     if(SPIFFS.exists(pathWithGz))
       path += ".gz";
+    if(server.hasArg("download"))
+      server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
+    // The presence of a "v" argument means this request came from a
+    // ?v=<cache version> URL, which only ever changes when the file's
+    // content does -- safe to cache aggressively. .cache-version itself is the
+    // one specific exception: it's the mutable source of truth this whole
+    // scheme reads from, so it must always be treated as fresh, never handed
+    // a long-lived cache header. This is scoped to that exact filename, not
+    // dotfiles in general -- any other file, dotfile or not, still gets the
+    // standard caching/cache-busting treatment above.
+    if(server.hasArg("v") && filename != ".cache-version")
+      server.sendHeader("Cache-Control", "public, max-age=31536000, immutable");
     File file = SPIFFS.open(path, "r");
     size_t sent = server.streamFile(file, contentType);
     file.close();
@@ -134,9 +319,17 @@ void handleFileUpload(){
     if(fsUploadFile)
       fsUploadFile.write(upload.buf, upload.currentSize);
   } else if(upload.status == UPLOAD_FILE_END){
+    if(fsUploadFile){
+      fsUploadFile.close();
+      bumpCacheVersion();
+    }
+    //DBG_OUTPUT_PORT.print("handleFileUpload Size: "); DBG_OUTPUT_PORT.println(upload.totalSize);
+  } else if(upload.status == UPLOAD_FILE_ABORTED){
+    // Client disconnected mid-upload (weak WiFi dropping out is exactly the kind
+    // of thing that causes this) -- without this, fsUploadFile stays open forever,
+    // since UPLOAD_FILE_END never fires for an aborted transfer.
     if(fsUploadFile)
       fsUploadFile.close();
-    //DBG_OUTPUT_PORT.print("handleFileUpload Size: "); DBG_OUTPUT_PORT.println(upload.totalSize);
   }
 }
 
@@ -149,6 +342,7 @@ void handleFileDelete(){
   if(!SPIFFS.exists(path))
     return server.send(404, "text/plain", "FileNotFound");
   SPIFFS.remove(path);
+  bumpCacheVersion();
   server.send(200, "text/plain", "");
   path = String();
 }
@@ -163,8 +357,10 @@ void handleFileCreate(){
   if(SPIFFS.exists(path))
     return server.send(500, "text/plain", "FILE EXISTS");
   File file = SPIFFS.open(path, "w");
-  if(file)
+  if(file){
     file.close();
+    bumpCacheVersion();
+  }
   else
     return server.send(500, "text/plain", "CREATE FAILED");
   server.send(200, "text/plain", "");
@@ -208,6 +404,7 @@ static void sendCommand(String cmd)
 }
 
 static void handleCommand() {
+  noteClientActivity();
   const int cmdBufSize = 128;
   if(!server.hasArg("cmd")) {server.send(500, "text/plain", "BAD ARGS"); return;}
 
@@ -269,6 +466,7 @@ static uint32_t crc32(uint32_t* data, uint32_t len, uint32_t crc)
 
 static void handleUpdate()
 {
+  noteClientActivity();
   if(!server.hasArg("step") || !server.hasArg("file")) {server.send(500, "text/plain", "BAD ARGS"); return;}
   size_t PAGE_SIZE_BYTES = 1024;
   int step = server.arg("step").toInt();
@@ -355,6 +553,7 @@ static void handleUpdate()
 
 static void handleWifi()
 {
+  noteClientActivity();
   bool updated = true;
   if(server.hasArg("apSSID") && server.hasArg("apPW")) 
   {
@@ -412,7 +611,12 @@ void setup(void){
   WiFi.mode(WIFI_AP_STA);
   WiFi.begin();
   sta_tick.attach(10, staCheck);
-  
+
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);
+  bootMillis = millis();
+  lastRequestMillis = bootMillis;
+  wifi_power_tick.attach(2, wifiPowerManagementTick);
+
   MDNS.begin(host);
 
   updater.setup(&server);
@@ -440,6 +644,7 @@ void setup(void){
   server.on("/baud", handleBaud);
   server.on("/version", [](){ server.send(200, "text/plain", "1.1.R"); });
   server.on("/swd/begin", []() {
+    noteClientActivity();
     // See if we can communicate. If so, return information about the target.
     // This shouldn't reset the target, but it does need to communicate,
     // and the debug port itself will be reset.
@@ -459,6 +664,7 @@ void setup(void){
     }
   });
   server.on("/swd/uid", []() {
+    noteClientActivity();
     // STM32F103 Reference Manual, Chapter 30.2 Unique device ID register (96 bits)
     // http://www.st.com/st-web-ui/static/active/en/resource/technical/document/reference_manual/CD00171190.pdf
 
@@ -479,6 +685,7 @@ void setup(void){
     server.send(200, "application/json", String(output));
   });
   server.on("/swd/halt", []() {
+    noteClientActivity();
     if (swd.begin()) {
       char output[128];
       snprintf(output, sizeof output, "{\"halt\": \"%s\"}", swd.debugHalt() ? "true" : "false");
@@ -488,6 +695,7 @@ void setup(void){
     }
   });
   server.on("/swd/run", []() {
+    noteClientActivity();
     if (swd.begin()) {
       char output[128];
       snprintf(output, sizeof output, "{\"run\": \"%s\"}", swd.debugRun() ? "true" : "false");
@@ -497,6 +705,7 @@ void setup(void){
     }
   });
   server.on("/swd/reset", []() {
+    noteClientActivity();
     if (swd.begin()) {
       bool debugHalt = swd.debugHalt();
       bool debugReset = false;
@@ -514,6 +723,7 @@ void setup(void){
     }
   });
   server.on("/swd/zero", []() {
+    noteClientActivity();
 
     char output[128];
 
@@ -585,6 +795,7 @@ void setup(void){
     }
   });
   server.on("/swd/hex", []() {
+    noteClientActivity();
 
     if (swd.begin()) {
 
@@ -622,6 +833,7 @@ void setup(void){
     }
   });
   server.on("/swd/bin", []() {
+    noteClientActivity();
 
     if (swd.begin()) {
 
@@ -663,6 +875,7 @@ void setup(void){
     }
   });
   server.on("/swd/mem/flash", []() {
+    noteClientActivity();
 
     char output[128];
 
