@@ -3,3 +3,7 @@
 platformio-local-override.ini
 tmp
 
+# Generated fresh by scripts/generate_cache_version.py on every build; the
+# device also rewrites this at runtime whenever a file is uploaded/deleted.
+data/.cache-version
+
