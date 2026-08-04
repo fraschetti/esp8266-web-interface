@@ -466,9 +466,16 @@ var docstrings = {
         }
     },
 
+    /** @brief this whole file is written and verified against stm32-sine/FOC
+     * specifically -- gated on inverter.isSineFirmwareFamily so that a sibling
+     * firmware reusing the same param name for something else (confirmed to
+     * happen -- see inverter.js) gets no tooltip at all rather than a
+     * possibly-wrong one. Defaults to false (nothing shown) until the
+     * connected device's version string has positively confirmed it's
+     * stm32-sine/FOC. */
     get: function(item)
     {
-        if ( item in docstrings.data )
+        if ( inverter.isSineFirmwareFamily && item in docstrings.data )
         {
             return docstrings.data[item];
         }
@@ -480,14 +487,15 @@ var docstrings = {
      * returned if liveLabel (the option text the connected firmware is
      * actually reporting right now, from param.enums) still matches what
      * this help text was written against -- see the file-level comment for
-     * why (e.g. cruisemode=0 means something different on old firmware).
+     * why (e.g. cruisemode=0 means something different on old firmware) --
+     * and only for confirmed stm32-sine/FOC firmware, same as get() above.
      * @param item param/spot-value name
      * @param value the enum's numeric key (bitmask params: a single bit)
      * @param liveLabel the label the connected firmware reports for this
      *        value right now, i.e. param.enums[value] */
     getEnumHelp: function(item, value, liveLabel)
     {
-        if ( item in docstrings.enumHelp && value in docstrings.enumHelp[item] )
+        if ( inverter.isSineFirmwareFamily && item in docstrings.enumHelp && value in docstrings.enumHelp[item] )
         {
             var entry = docstrings.enumHelp[item][value];
             if ( entry[0] === liveLabel )
