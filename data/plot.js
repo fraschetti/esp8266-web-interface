@@ -134,8 +134,18 @@ var plot = {
         // plotting is active. Only skip it in the per-dataset loop below if it was
         // added just for that (no chart dataset exists for it then) -- if the user
         // genuinely chose to plot uptime themselves, it keeps updating normally too.
+        //
+        // Only added if paramsCache already confirms "uptime" actually exists on the
+        // connected device -- not every openinverter firmware this UI supports has it
+        // (e.g. stm32-charger/stm32-island don't). Requesting a name the firmware
+        // doesn't recognize isn't just "that one value comes back empty": libopeninv's
+        // stream/get handlers silently drop unknown names from the reply entirely
+        // (no placeholder), which desyncs getValues()'s position-based item<->value
+        // mapping for every item requested after it -- for burstLength > 1 that
+        // silently reassigns later burst samples to the wrong plotted signal.
         var items = plot.items.names.slice();
-        var uptimeIsExtra = items.indexOf('uptime') === -1;
+        var uptimeKnown = !!(paramsCache.data && paramsCache.data.uptime);
+        var uptimeIsExtra = uptimeKnown && items.indexOf('uptime') === -1;
         if (uptimeIsExtra) items.push('uptime');
 
         inverter.getValues(items, burstLength,

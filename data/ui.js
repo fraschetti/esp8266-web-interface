@@ -335,8 +335,13 @@ var ui = {
 		// poll (populateUptime(), called from renderTables()), which this mode
 		// pauses. Riding along on the same stream request is free; a separate
 		// tick just for uptime isn't worth the added complexity/traffic.
+		//
+		// Only added if paramsCache already confirms "uptime" actually exists on the
+		// connected device -- see the matching comment in plot.js's acquire() for why
+		// requesting a name the firmware doesn't recognize is worse than just missing
+		// that one value (it desyncs every item requested after it in the reply).
 		var items = favoriteNames.slice();
-		if (items.indexOf('uptime') === -1) items.push('uptime');
+		if (paramsCache.data && paramsCache.data.uptime && items.indexOf('uptime') === -1) items.push('uptime');
 
 		inverter.getValues(items, 1, function(values)
 		{
