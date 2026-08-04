@@ -491,17 +491,47 @@ static void handleCommand() {
     } while (len > 0);
   }
 
-  // A single length-explicit send instead of CONTENT_LENGTH_UNKNOWN + batched
-  // sendContent() calls -- that chunked-response machinery was only ever needed
-  // by an earlier design that streamed the reply out while still reading it.
-  // Now that the whole reply is read (and its length known) before any network
-  // I/O happens, there's nothing left to stream: this overload sends replyBuf
-  // as one ordinary Content-Length response, binary-safe (it's told the exact
-  // length, not scanning for a null terminator), with no manual chunk-batching
-  // or terminator needed.
   server.sendHeader("Access-Control-Allow-Origin","*");
-  server.send(200, "text/json", replyBuf ? replyBuf : "", replyLen);
-  if (replyBuf) free(replyBuf);
+
+  // NOTE: this used to be a single length-explicit server.send(replyBuf, replyLen)
+  // call -- reasoning that once the whole reply is read (and its length known)
+  // before any network I/O happens, there's nothing left to "stream", so the
+  // chunked machinery below was unneeded complexity left over from an earlier
+  // design. That reasoning was wrong in practice: confirmed on real hardware
+  // that switching to the single explicit-Content-Length send reintroduced
+  // ERR_CONTENT_LENGTH_MISMATCH. A single call handing a large buffer to
+  // sendContent()/the underlying client write blocks for the whole transfer in
+  // one uninterrupted stretch; several smaller sendContent() calls each return
+  // control in between, which seems to matter here even though nothing else in
+  // this function is doing Serial I/O anymore during the send -- something in
+  // the WiFi/TCP stack apparently still needs those gaps. Reverted back to
+  // chunked + batched sending; the malloc'd-buffer/read-everything-first part
+  // of the earlier fix is unrelated and stays as-is.
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/json", "");
+
+  if (replyBuf)
+  {
+    // Batched (rather than one sendContent() per small Serial-sized chunk) purely
+    // to avoid one TCP packet per tiny chunk (setup() enables setNoDelay(), so
+    // every sendContent() call goes out as its own immediate packet) -- all
+    // reading is done by this point, so these calls can take however long they
+    // take without risking any more Serial data loss.
+    const size_t sendBatchSize = 1024;
+    for (size_t offset = 0; offset < replyLen; offset += sendBatchSize)
+    {
+      size_t chunkLen = (offset + sendBatchSize <= replyLen) ? sendBatchSize : (replyLen - offset);
+      char savedByte = replyBuf[offset + chunkLen];
+      replyBuf[offset + chunkLen] = 0;
+      server.sendContent(replyBuf + offset);
+      replyBuf[offset + chunkLen] = savedByte;
+    }
+    free(replyBuf);
+  }
+
+  // Chunked transfer encoding (CONTENT_LENGTH_UNKNOWN above) needs an explicit
+  // final empty chunk to terminate correctly.
+  server.sendContent("");
 }
 
 static uint32_t crc32_word(uint32_t Crc, uint32_t Data)
