@@ -66,6 +66,10 @@ var plot = {
     /** @brief start plotting selected spot values */
     startPlot: function()
     {
+        // No mutual-exclusion check against favorites-live needed here -- you can
+        // only reach this tab's "Start Plot" button by having navigated to the
+        // plot tab, and openPage() stops favorites-live whenever it leaves the
+        // spotvalues tab. The two can't be active at the same time.
         plot.items = ui.getPlotItems();
         var colours = [ 'rgb(255, 99, 132)', 'rgb(54, 162, 235)', 'rgb(255, 159, 64)', 'rgb(153, 102, 255)', 'rgb(255, 205, 86)', 'rgb(75, 192, 192)' ];
 
@@ -85,7 +89,8 @@ var plot = {
             plot.chart.config.data.datasets.push(newDataset);
         }
 
-        ui.setAutoReload(false);
+        ui.pauseAutoReload();
+        ui.setAutoReloadControlVisible(false);
         plot.time = 0;
         plot.chart.update();
         plot.stop = false;
@@ -98,7 +103,8 @@ var plot = {
     {
         plot.stop = true;
         document.getElementById("pauseButton").disabled = false;
-        ui.setAutoReload(true);
+        ui.resumeAutoReload();
+        ui.setAutoReloadControlVisible(true);
     },
 
     /** @brief pause or resume plotting */
@@ -122,7 +128,17 @@ var plot = {
         var burstLength = document.getElementById('burstLength').value;
         var maxValues = document.getElementById('maxValues').value;
 
-        inverter.getValues(plot.items.names, burstLength,
+        // Always also fetch uptime, whether or not it's one of the plotted signals --
+        // the navbar's uptime footer is normally kept fresh by the 2s poll, which
+        // ui.pauseAutoReload() above (in startPlot()) pauses for as long as
+        // plotting is active. Only skip it in the per-dataset loop below if it was
+        // added just for that (no chart dataset exists for it then) -- if the user
+        // genuinely chose to plot uptime themselves, it keeps updating normally too.
+        var items = plot.items.names.slice();
+        var uptimeIsExtra = items.indexOf('uptime') === -1;
+        if (uptimeIsExtra) items.push('uptime');
+
+        inverter.getValues(items, burstLength,
         function(values)
         {
             for (var i = 0; i < burstLength; i++)
@@ -134,15 +150,22 @@ var plot = {
 
             for (var name in values)
             {
+                if (name == 'uptime' && uptimeIsExtra) continue;
+
                 var data = plot.chart.config.data.datasets.find(function(element) { return element.label == name }).data;
 
                 for (var i = 0; i < values[name].length; i++)
                 {
                     data.push(values[name][i])
-                    data.splice(0, Math.max(data.length - maxValues, 0));
                 }
+                // Trim once per dataset per batch, not once per pushed value -- splice()
+                // is O(n) in array length, and maxValues can be up to 10000, so doing this
+                // inside the loop above meant up to burstLength (up to 1000) redundant
+                // O(maxValues) trims per dataset per cycle instead of one.
+                data.splice(0, Math.max(data.length - maxValues, 0));
             }
 
+            ui.updateUptimeFromLiveValue(values.uptime);
             plot.chart.update();
             plot.acquire();
         });

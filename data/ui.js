@@ -52,6 +52,8 @@ var ui = {
 	tableState: {
 		paramRows: {},
 		spotRows: {},
+		favoriteSpotRows: {},
+		categoryRows: {},
 		initialized: false,
 		statusInitialized: false,
 		statusCells: {}
@@ -66,14 +68,21 @@ var ui = {
 	wifiTabInitialized: false,
 	activeTabName: 'dashboard',
 	favoriteSpotValuesCookieName: 'esp8266-favorites',
+	favoritesLiveActive: false,
+	favoritesLiveMaxCount: 9,
+	// Matches the navbar's actual starting width (180px, see #navbar in style.css)
+	// -- toggleNavbar() happened to work before this was set explicitly too, since
+	// undefined is falsy and takes the same branch as false, but that relied on
+	// coincidence rather than saying what's actually true on page load.
+	navbarIsBig: true,
 
 	shrinkNavbar: function() {
-		document.getElementById("navbar").style.width = "80px";
+		document.getElementById("navbar").style.width = "60px";
 		var cw = document.getElementById("content-wrapper");
-		cw.style.left = "80px";
-		cw.style.width = "calc(100% - 80px)";
+		cw.style.left = "60px";
+		cw.style.width = "calc(100% - 60px)";
 		var logo = document.getElementById("logo");
-		logo.style.width = "80px";
+		logo.style.width = "60px";
 		logo.style.height = "50px";
 		// buttons
 		var buttons = document.getElementsByClassName("buttonimg");
@@ -226,37 +235,165 @@ var ui = {
 		}
 		ui.saveFavoriteSpotValues(favorites);
 		if (ui.activeTabName === 'spotvalues') {
-			ui.updateTables();
+			// Re-render from already-cached data instantly instead of calling
+			// updateTables(), which would wait on a full network round-trip just to
+			// flip one star -- noticeably laggy for something that should be instant.
+			var cachedValues = paramsCache.getData();
+			if (cachedValues) ui.renderTables(cachedValues);
 		}
-		ui.refreshFavoritesBox();
 	},
 
-	refreshFavoritesBox: function()
+	/** @brief enable/disable the real-time-favorites checkbox based on the current
+	 * favorite count -- it uses the same "stream" command as live plotting, which
+	 * only stays fast up to inverter.getValues()'s 10-item cap (see PROTOCOL.md /
+	 * inverter.js). Capped at 9 here, not 10: "uptime" always rides along as an
+	 * extra item (see acquireFavoritesLive()) so the navbar's uptime footer stays
+	 * fresh while this mode has the normal 2s poll paused, which otherwise would
+	 * be the only thing keeping it updated. */
+	refreshFavoritesLiveAvailability: function(count)
 	{
-		var favoritesDiv = document.getElementById('favorites-box');
-		if (!favoritesDiv) return;
+		var label = document.getElementById('favorites-live-label');
+		if (!label) return;
 
-		var favorites = ui.getFavoriteSpotValues();
-		if (!favorites.length) {
-			favoritesDiv.innerHTML = '<div class="favorites-empty">No favorites yet. Toggle the star next to a spot value to pin it here.</div>';
+		if (ui.favoritesLiveActive) return; // don't yank the control out from under an active session
+
+		// Deliberately not disabling the checkbox here (see toggleFavoritesLive()) --
+		// a disabled control can't be tapped at all on a touchscreen, so there'd be
+		// no way to discover *why* short of a hover tooltip, which touch has no
+		// equivalent of. Left clickable; the tooltip is just the hover-friendly
+		// version of the same explanation toggleFavoritesLive() gives everyone else.
+		var available = count > 0 && count <= ui.favoritesLiveMaxCount;
+		label.title = available
+			? 'Real-time updates (up to ' + ui.favoritesLiveMaxCount + ' favorites)'
+			: 'Real-time updates (needs 1-' + ui.favoritesLiveMaxCount + ' favorites, you have ' + count + ')';
+	},
+
+	/** @brief toggle real-time (stream-based) refresh for just the favorited spot
+	 * values. Much faster than the normal 2s poll, but only safe for a handful of
+	 * items -- see refreshFavoritesLiveAvailability(). While active, the main spot
+	 * values table is hidden (so nothing needs adding a favorite mid-session --
+	 * its stars are the only way to add one, and they're not reachable) and the
+	 * page's normal auto-refresh is paused. openPage() calls this with false when
+	 * navigating away from the spotvalues tab, and does the equivalent for
+	 * plot.js's own rapid-poll mode -- since leaving a tab always stops that
+	 * tab's fast loop, the two can never be active at the same time, so neither
+	 * mode needs to know the other exists. */
+	toggleFavoritesLive: function(enabled)
+	{
+		var favoriteNames = ui.getFavoriteSpotValues();
+		if (enabled && favoriteNames.length === 0)
+		{
+			document.getElementById('favorites-live-checkbox').checked = false;
+			alert('No favorites yet. Star some spot values first, then real-time updates can show just those.');
+			return;
+		}
+		if (enabled && favoriteNames.length > ui.favoritesLiveMaxCount)
+		{
+			document.getElementById('favorites-live-checkbox').checked = false;
+			alert('Real-time updates only support up to ' + ui.favoritesLiveMaxCount + ' favorites -- you have ' +
+				favoriteNames.length + '. Remove some favorites to enable this.');
 			return;
 		}
 
-		var html = '<div class="favorites-heading">Favorites</div><div class="favorites-list">';
-		for (var i = 0; i < favorites.length; i++) {
-			var name = favorites[i];
-			var value = paramsCache.get(name);
-			var displayValue = value === null ? '—' : value;
-			html += '<div class="favorites-item"><span class="favorites-item-name">' + name + '</span><span class="favorites-item-value">' + displayValue + '</span></div>';
+		ui.favoritesLiveActive = enabled;
+		document.getElementById('favorites-live-checkbox').checked = enabled;
+		document.getElementById('spot-values-section').style.display = enabled ? 'none' : '';
+
+		if (enabled)
+		{
+			ui.pauseAutoReload();
+			ui.setAutoReloadControlVisible(false);
+			ui.acquireFavoritesLive();
 		}
-		html += '</div>';
-		favoritesDiv.innerHTML = html;
+		else
+		{
+			ui.resumeAutoReload();
+			ui.setAutoReloadControlVisible(true);
+		}
+	},
+
+	/** @brief drives real-time favorites mode: request the latest value for every
+	 * favorite (one repetition each, via the same stream/get path plot.js uses),
+	 * write it straight into the favorites table, then immediately loop -- no
+	 * fixed interval, same pattern as plot.acquire(). */
+	acquireFavoritesLive: function()
+	{
+		if (!ui.favoritesLiveActive) return;
+
+		var favoriteNames = ui.getFavoriteSpotValues();
+		if (!favoriteNames.length)
+		{
+			// Last favorite got removed (from the still-visible favorites table's own
+			// star) while this was running -- nothing left to show, so stop cleanly.
+			document.getElementById('favorites-live-checkbox').checked = false;
+			ui.toggleFavoritesLive(false);
+			return;
+		}
+
+		// Always also fetch uptime, whether or not it's one of the user's actual
+		// favorites -- the navbar's uptime footer is normally kept fresh by the 2s
+		// poll (populateUptime(), called from renderTables()), which this mode
+		// pauses. Riding along on the same stream request is free; a separate
+		// tick just for uptime isn't worth the added complexity/traffic.
+		var items = favoriteNames.slice();
+		if (items.indexOf('uptime') === -1) items.push('uptime');
+
+		inverter.getValues(items, 1, function(values)
+		{
+			if (!ui.favoritesLiveActive) return; // stopped while this request was in flight
+
+			for (var name in values)
+			{
+				var row = ui.tableState.favoriteSpotRows[name];
+				if (!row) continue;
+
+				var samples = values[name];
+				var latest = samples[samples.length - 1];
+				var text = String(latest);
+				if (row._cellContent[1] !== text)
+				{
+					row.cells[1].innerHTML = text;
+					row._cellContent[1] = text;
+				}
+			}
+
+			ui.updateUptimeFromLiveValue(values.uptime);
+			ui.acquireFavoritesLive();
+		});
+	},
+
+	/** @brief feed a freshly-fetched uptime sample (from a stream/get response,
+	 * bypassing the paused 2s poll) into the same cache + formatting path
+	 * populateUptime() normally reads from, so the navbar footer keeps updating
+	 * during favorites-live/plot modes without duplicating that logic. */
+	updateUptimeFromLiveValue: function(uptimeSamples)
+	{
+		if (!uptimeSamples || !uptimeSamples.length || !paramsCache.data) return;
+		if (!paramsCache.data.uptime) paramsCache.data.uptime = {};
+		paramsCache.data.uptime.value = uptimeSamples[uptimeSamples.length - 1];
+		ui.populateUptime();
 	},
 
 	/** @brief switch to a different page tab */
 	openPage: function(pageName, elmnt, color)
 	{
 		var i, tabdiv, tablinks;
+		var previousTabName = ui.activeTabName;
+
+		// Leaving a tab stops that tab's own rapid-poll mode, if it has one and
+		// it's currently running -- otherwise it'd keep polling the inverter in
+		// the background indefinitely with nothing left on screen to show for it,
+		// and it's what keeps plot mode and favorites-live mutually exclusive
+		// without either needing to check the other's state (see their own
+		// comments): you can't reach one's "start" control without having already
+		// left, and thus stopped, the other.
+		if (previousTabName === 'plot' && pageName !== 'plot' && typeof plot !== 'undefined' && !plot.stop) {
+			plot.stopPlot();
+		}
+		if (previousTabName === 'spotvalues' && pageName !== 'spotvalues' && ui.favoritesLiveActive) {
+			ui.toggleFavoritesLive(false);
+		}
+
 		tabdiv = document.getElementsByClassName("tabdiv");
 		for (i = 0; i < tabdiv.length; i++) {
 			tabdiv[i].classList.remove("is-active");
@@ -294,6 +431,19 @@ var ui = {
 				mainRights[i].style.display = "block";
 			}
 	    }
+
+		// If auto-reload is on, the recurring loop already keeps every tab's data
+		// current within one refresh interval regardless of which tab is active --
+		// an extra fetch here would just be redundant with whatever tick is already
+		// scheduled. It's only when auto-reload is off (manually, or because the
+		// tab just left had it paused for plot/favorites-live and that was the
+		// user's own prior preference -- see resumeAutoReload()) that nothing else
+		// will ever fetch fresh data for the tab just switched to, so this one-off
+		// call exists specifically to cover that case.
+		if (!ui.autoRefreshEnabled)
+		{
+			ui.refresh();
+		}
 	},
 
 	/** @brief excutes when page finished loading. Creates tables and chart */
@@ -398,7 +548,6 @@ var ui = {
 	updateTables: function(replyFunc)
 	{
 		var tableParam = document.getElementById("params");
-		var tableSpot = document.getElementById("spotValues");
 
 		// Don't run if any one of the param boxes are highlighted (i.e. don't clobber what the user is typing)
 		var paramFields = tableParam.querySelectorAll('input, select');
@@ -419,221 +568,331 @@ var ui = {
 		}
 		ui.setEditMode(false);
 
-		if (!ui.tableState.initialized)
+		// Same condition _fetchParamList() uses to decide connecting-vs-error: once
+		// a failure has already been confirmed (2 strikes) or we've connected
+		// before, don't force this back to the neutral "Connecting..."/spinner
+		// state at the start of every poll cycle just because a render hasn't
+		// happened yet -- that was overwriting an already-correct red error bar
+		// with "Connecting..." every ~2s, right before the fetch below flipped it
+		// back to red again a moment later. Only show it while genuinely still
+		// establishing the very first connection.
+		if (!paramsCache.hasConnectedOnce && paramsCache.failedFetchCount < 2)
 		{
 			document.getElementById("spinner-div").style.visibility = "visible";
 			ui.showConnectingBar();
 		}
 
-		inverter.getParamList(function(values)
+		inverter.getParamList(function(values, succeeded)
 		{
-			// Read the favorites cookie once per refresh instead of once per spot value.
-			var favoriteNames = ui.getFavoriteSpotValues();
-			var favoriteSet = {};
-			for (var i = 0; i < favoriteNames.length; i++) favoriteSet[favoriteNames[i]] = true;
-
-			var lastCategory = "";
-			var params = {};
-			var currentParamNames = {};
-			var currentSpotNames = {};
-			var isInitialRender = !ui.tableState.initialized;
-
-			if (isInitialRender)
+			// A failed/dropped poll means `values` is just {} (see getParamList()) --
+			// rendering against that would make every row in every table look like it
+			// no longer exists, wiping the whole page blank until the next poll
+			// succeeds. Leave whatever's already on screen alone instead; the
+			// connecting/error bar (driven from inside getParamList itself) is what's
+			// supposed to communicate the problem, not an emptied-out table.
+			if (!succeeded)
 			{
-				while (tableParam.rows.length > 1) tableParam.deleteRow(1);
-				while (tableSpot.rows.length > 1) tableSpot.deleteRow(1);
-				ui.tableState.paramRows = {};
-				ui.tableState.spotRows = {};
-				ui.tableState.initialized = true;
+				document.getElementById("spinner-div").style.visibility = "hidden";
+				ui.refreshParamSaveButtonState();
+				if (replyFunc) replyFunc(values);
+				return;
 			}
 
-			for (var name in values)
-			{
-				var param = values[name];
-
-				// Get docstring
-				var docstring = docstrings.get(name);
-				if ( ! docstring == "" )
-				{
-					var nameWithTooltip = "<div class=\"tooltip\">" + name + "<span class=\"tooltiptext\">" + docstring + "</span></div>";
-				}
-				else
-				{
-					nameWithTooltip = name;
-				}
-
-				if (param.isparam)
-				{
-					var valInput;
-					var unit = param.unit;
-					var index = "-";
-					params[name] = param.value;
-
-					// Initialise categoryVisible toggles if needed (on first load for example). Make visible by default.
-					if ( !(param.category in ui.categoryVisible) )
-						ui.categoryVisible[param.category] = true;
-
-					if (param.category != lastCategory && isInitialRender)
-					{
-						var icon = ui.categoryVisible[param.category] ? '-' : '+';
-						ui.addRow(tableParam, [ '<BUTTON onclick="ui.toggleVisibility(\'' +
-							param.category + '\');" style="background: none; border: none; font-weight: bold;">' + icon + ' ' +
-							param.category + '</BUTTON>' ], true);
-						lastCategory = param.category;
-					}
-
-					if (param.enums)
-					{
-						if (param.enums[param.value])
-						{
-
-						    valInput = '<SELECT onchange="ui.showParamUpdateModal(\'' + name + '\', this.value)">';
-
-						    for (var idx in param.enums)
-						    {
-	      						valInput += '<OPTION value="' + idx + '"';
-							    if (idx == param.value)
-								    valInput += " selected";
-							    valInput += '>' + param.enums[idx] + '</OPTION>';
-						    }
-						}
-						else
-						{
-	 						valInput = "<ul>";
-							for (var key in param.enums)
-							{
-								if (param.value & key)
-									valInput += "<li>" + param.enums[key];
-							}
-							valInput += "</ul>";
-						}
-						unit = "";
-					}
-					else
-					{
-						valInput = '<INPUT type="number" min="' + param.minimum + '" max="' + param.maximum +
-							'" step="0.05" value="' + param.value + '" onchange="ui.showParamUpdateModal(\'' + name + '\', this.value)"/>';
-					}
-
-					if (param.i !== undefined)
-					    index = param.i;
-
-					var row = ui.tableState.paramRows[name];
-					if (!row)
-					{
-						row = tableParam.insertRow(-1);
-						row._cellContent = [];
-						ui.tableState.paramRows[name] = row;
-					}
-					currentParamNames[name] = true;
-
-					var content = [ index, nameWithTooltip, valInput, unit, param.minimum, param.maximum, param.default ];
-					var colSpan = tableParam.rows[0].cells.length - content.length + 1;
-					while (row.cells.length > content.length) row.deleteCell(row.cells.length - 1);
-					for (var i = 0; i < content.length; i++)
-					{
-						var cell = row.cells[i];
-						if (!cell)
-						{
-							cell = row.insertCell(-1);
-						}
-						// Compare against what we last wrote rather than reading innerHTML back,
-						// since the browser isn't guaranteed to round-trip the markup byte-for-byte.
-						if (row._cellContent[i] !== content[i])
-							cell.innerHTML = content[i];
-						cell.colSpan = colSpan;
-					}
-					row._cellContent = content;
-					row.style.display = ui.categoryVisible[param.category] ? "" : "none";
-				}
-				else
-				{
-					var checkHtml = '<INPUT type="checkbox" data-name="' + name + '" data-axis="left" /> l';
-					checkHtml += ' <INPUT type="checkbox" data-name="' + name + '" data-axis="right" /> r';
-					var unit = param.unit;
-					var display;
-					var isFavorite = !!favoriteSet[name];
-					var favoriteButton = '<button class="favorite-toggle' + (isFavorite ? ' is-favorite' : '') + '" onclick="ui.toggleFavoriteSpotValue(\'' + name + '\')">' + (isFavorite ? '★' : '☆') + '</button>';
-
-					if (param.enums)
-					{
-						if (param.enums[param.value])
-	 						{
-	 							display = param.enums[param.value];
-	 						}
-						else
-						{
-							var active = [];
-							for (var key in param.enums)
-							{
-								if (param.value & key)
-									active.push(param.enums[key]);
-							}
-							display = active.join('|');
-						}
-						unit = "";
-					}
-					else
-					{
-						display = param.value;
-					}
-
-					var row = ui.tableState.spotRows[name];
-					if (!row)
-					{
-						row = tableSpot.insertRow(-1);
-						row._cellContent = [];
-						ui.tableState.spotRows[name] = row;
-					}
-					currentSpotNames[name] = true;
-
-					var content = [ nameWithTooltip + favoriteButton, display, unit ];
-					var colSpan = tableSpot.rows[0].cells.length - content.length + 1;
-					while (row.cells.length > content.length) row.deleteCell(row.cells.length - 1);
-					for (var i = 0; i < content.length; i++)
-					{
-						var cell = row.cells[i];
-						if (!cell)
-						{
-							cell = row.insertCell(-1);
-						}
-						if (row._cellContent[i] !== content[i])
-							cell.innerHTML = content[i];
-						cell.colSpan = colSpan;
-					}
-					row._cellContent = content;
-					row.style.display = "";
-				}
-			}
-
-			for (var name in ui.tableState.paramRows)
-			{
-				if (!currentParamNames[name])
-				{
-					var obsoleteRow = ui.tableState.paramRows[name];
-					obsoleteRow.parentNode.removeChild(obsoleteRow);
-					delete ui.tableState.paramRows[name];
-				}
-			}
-
-			for (var name in ui.tableState.spotRows)
-			{
-				if (!currentSpotNames[name])
-				{
-					var obsoleteRow = ui.tableState.spotRows[name];
-					obsoleteRow.parentNode.removeChild(obsoleteRow);
-					delete ui.tableState.spotRows[name];
-				}
-			}
-
-			ui.populateVersion();
-			document.getElementById("paramDownload").href = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(params, null, 2));
-			document.getElementById("spinner-div").style.visibility = "hidden";
-			ui.refreshParamSaveButtonState();
-			// refreshStatusBox() (called via finishRefresh right after this) owns refreshing
-			// the favorites box, so it isn't duplicated here.
+			ui.renderTables(values);
 			if (replyFunc) replyFunc(values);
 		});
+	},
+
+	/** @brief render the parameter/spotvalue/favorites tables from a given values
+	 * object -- shared by the periodic poll (updateTables(), fed by a fresh fetch)
+	 * and by anything that needs to re-render already-cached data instantly
+	 * without waiting on a network round-trip (e.g. toggleFavoriteSpotValue(),
+	 * which used to call updateTables() and pay for a full fetch just to flip
+	 * one star -- noticeably laggy for something that should be instant). */
+	renderTables: function(values)
+	{
+		var tableParam = document.getElementById("params");
+		var tableSpot = document.getElementById("spotValues");
+		var tableFavoriteSpot = document.getElementById("favoriteSpotValues");
+
+		// Read the favorites cookie once per refresh instead of once per spot value.
+		var favoriteNames = ui.getFavoriteSpotValues();
+		var favoriteSet = {};
+		for (var i = 0; i < favoriteNames.length; i++) favoriteSet[favoriteNames[i]] = true;
+		ui.refreshFavoritesLiveAvailability(favoriteNames.length);
+
+		var params = {};
+		var currentParamNames = {};
+		var currentSpotNames = {};
+		var currentFavoriteSpotNames = {};
+		var isInitialRender = !ui.tableState.initialized;
+
+		if (isInitialRender)
+		{
+			while (tableParam.rows.length > 1) tableParam.deleteRow(1);
+			while (tableSpot.rows.length > 1) tableSpot.deleteRow(1);
+			while (tableFavoriteSpot.rows.length > 1) tableFavoriteSpot.deleteRow(1);
+			ui.tableState.paramRows = {};
+			ui.tableState.spotRows = {};
+			ui.tableState.favoriteSpotRows = {};
+			ui.tableState.categoryRows = {};
+			ui.tableState.initialized = true;
+		}
+
+		for (var name in values)
+		{
+			var param = values[name];
+
+			// Get docstring
+			var docstring = docstrings.get(name);
+			if ( docstring !== "" )
+			{
+				var nameWithTooltip = "<div class=\"tooltip\">" + name + "<span class=\"tooltiptext\">" + docstring + "</span></div>";
+			}
+			else
+			{
+				nameWithTooltip = name;
+			}
+
+			if (param.isparam)
+			{
+				var valInput;
+				var unit = param.unit;
+				var index = "-";
+				params[name] = param.value;
+
+				// Initialise categoryVisible toggles if needed (on first load for example). Make visible by default.
+				if ( !(param.category in ui.categoryVisible) )
+					ui.categoryVisible[param.category] = true;
+
+				// Create the category's header row the first time any of its params is
+				// seen, rather than only during the very first render -- params/categories
+				// are cached and reused across refreshes (not torn down and rebuilt each
+				// poll like the old code did), so gating this on "initial render only" meant
+				// a category whose params didn't happen to be part of that first response
+				// (e.g. a hidden category, or one added later) would never get a header at
+				// all, leaving its rows looking ungrouped.
+				if (!ui.tableState.categoryRows[param.category])
+				{
+					var icon = ui.categoryVisible[param.category] ? '-' : '+';
+					ui.addRow(tableParam, [ '<BUTTON onclick="ui.toggleVisibility(\'' +
+						param.category + '\');" style="background: none; border: none; font-weight: bold;">' + icon + ' ' +
+						param.category + '</BUTTON>' ], true);
+					ui.tableState.categoryRows[param.category] = true;
+				}
+
+				if (param.enums)
+				{
+					// A handful of enums (pinswap, and the read-only canio/status spot
+					// values) are combinable bit flags rather than a mutually exclusive
+					// choice -- checking param.value against a single enum key (the old
+					// approach) got this wrong for any actual combination (e.g. pinswap=3),
+					// which fell through to a read-only, uneditable bullet list with no way
+					// to change it at all. Detected structurally instead (3+ non-zero keys,
+					// all powers of two), so it stays correct regardless of the param's
+					// current value.
+					if (ui.isBitmaskEnum(param.enums))
+					{
+						valInput = '<span class="bitmask-group">';
+						for (var key in param.enums)
+						{
+							if (Number(key) === 0) continue; // nothing to toggle for e.g. "0=None"
+							var bitHelp = docstrings.getEnumHelp(name, key, param.enums[key]);
+							var bitTitle = bitHelp ? ' title="' + ui.escapeAttr(bitHelp) + '"' : '';
+							var bitChecked = (param.value & key) ? ' checked' : '';
+							valInput += '<label class="bitmask-bit"' + bitTitle + '><input type="checkbox" data-bit="' + key + '"' + bitChecked +
+								' onchange="ui.toggleBitmaskParam(\'' + name + '\', ' + key + ', this.checked)"/>' + param.enums[key] + '</label>';
+						}
+						valInput += '</span>';
+					}
+					else
+					{
+					    valInput = '<SELECT onchange="ui.showParamUpdateModal(\'' + name + '\', this.value)">';
+
+					    for (var idx in param.enums)
+					    {
+					    	var optHelp = docstrings.getEnumHelp(name, idx, param.enums[idx]);
+      						valInput += '<OPTION value="' + idx + '"';
+      						if (optHelp) valInput += ' title="' + ui.escapeAttr(optHelp) + '"';
+						    if (idx == param.value)
+							    valInput += " selected";
+						    valInput += '>' + param.enums[idx] + '</OPTION>';
+					    }
+					    valInput += '</SELECT>';
+					}
+					unit = "";
+				}
+				else
+				{
+					valInput = '<INPUT type="number" min="' + param.minimum + '" max="' + param.maximum +
+						'" step="' + (Number.isInteger(param.value) ? 1 : 0.04) + '" value="' + param.value + '" onchange="ui.showParamUpdateModal(\'' + name + '\', this.value)"/>';
+				}
+
+				if (param.i !== undefined)
+				    index = param.i;
+
+				var row = ui.tableState.paramRows[name];
+				if (!row)
+				{
+					row = tableParam.insertRow(-1);
+					row._cellContent = [];
+					ui.tableState.paramRows[name] = row;
+				}
+				currentParamNames[name] = true;
+
+				var content = [ index, nameWithTooltip, valInput, unit, param.minimum, param.maximum, param.default ];
+				var colSpan = tableParam.rows[0].cells.length - content.length + 1;
+				while (row.cells.length > content.length) row.deleteCell(row.cells.length - 1);
+				for (var i = 0; i < content.length; i++)
+				{
+					var cell = row.cells[i];
+					if (!cell)
+					{
+						cell = row.insertCell(-1);
+					}
+					// Compare against what we last wrote rather than reading innerHTML back,
+					// since the browser isn't guaranteed to round-trip the markup byte-for-byte.
+					if (row._cellContent[i] !== content[i])
+						cell.innerHTML = content[i];
+					cell.colSpan = colSpan;
+				}
+				row._cellContent = content;
+				row.style.display = ui.categoryVisible[param.category] ? "" : "none";
+			}
+			else
+			{
+				var checkHtml = '<INPUT type="checkbox" data-name="' + name + '" data-axis="left" /> l';
+				checkHtml += ' <INPUT type="checkbox" data-name="' + name + '" data-axis="right" /> r';
+				var unit = param.unit;
+				var display;
+				var isFavorite = !!favoriteSet[name];
+				var favoriteButton = '<button class="favorite-toggle' + (isFavorite ? ' is-favorite' : '') + '" onclick="ui.toggleFavoriteSpotValue(\'' + name + '\')">' + (isFavorite ? '★' : '☆') + '</button>';
+
+				if (param.enums)
+				{
+					if (param.enums[param.value])
+ 						{
+ 							display = param.enums[param.value];
+ 						}
+					else
+					{
+						var active = [];
+						for (var key in param.enums)
+						{
+							if (param.value & key)
+								active.push(param.enums[key]);
+						}
+						display = active.join('|');
+					}
+					unit = "";
+				}
+				else
+				{
+					display = param.value;
+				}
+
+				var row = ui.tableState.spotRows[name];
+				if (!row)
+				{
+					row = tableSpot.insertRow(-1);
+					row._cellContent = [];
+					ui.tableState.spotRows[name] = row;
+				}
+				currentSpotNames[name] = true;
+
+				var content = [ favoriteButton + ' ' + nameWithTooltip, display, unit ];
+				var colSpan = tableSpot.rows[0].cells.length - content.length + 1;
+				while (row.cells.length > content.length) row.deleteCell(row.cells.length - 1);
+				for (var i = 0; i < content.length; i++)
+				{
+					var cell = row.cells[i];
+					if (!cell)
+					{
+						cell = row.insertCell(-1);
+					}
+					if (row._cellContent[i] !== content[i])
+						cell.innerHTML = content[i];
+					cell.colSpan = colSpan;
+				}
+				row._cellContent = content;
+				row.style.display = "";
+
+				// Mirror this row into the favorites table at the top of the page --
+				// same content (including the same toggle star, so un-favoriting from
+				// either place stays in sync), just a filtered subset.
+				if (isFavorite)
+				{
+					var favRow = ui.tableState.favoriteSpotRows[name];
+					if (!favRow)
+					{
+						favRow = tableFavoriteSpot.insertRow(-1);
+						favRow._cellContent = [];
+						ui.tableState.favoriteSpotRows[name] = favRow;
+					}
+					currentFavoriteSpotNames[name] = true;
+
+					var favColSpan = tableFavoriteSpot.rows[0].cells.length - content.length + 1;
+					while (favRow.cells.length > content.length) favRow.deleteCell(favRow.cells.length - 1);
+					for (var i = 0; i < content.length; i++)
+					{
+						var favCell = favRow.cells[i];
+						if (!favCell)
+						{
+							favCell = favRow.insertCell(-1);
+						}
+						if (favRow._cellContent[i] !== content[i])
+							favCell.innerHTML = content[i];
+						favCell.colSpan = favColSpan;
+					}
+					favRow._cellContent = content;
+					favRow.style.display = "";
+				}
+			}
+		}
+
+		for (var name in ui.tableState.paramRows)
+		{
+			if (!currentParamNames[name])
+			{
+				var obsoleteRow = ui.tableState.paramRows[name];
+				obsoleteRow.parentNode.removeChild(obsoleteRow);
+				delete ui.tableState.paramRows[name];
+			}
+		}
+
+		for (var name in ui.tableState.spotRows)
+		{
+			if (!currentSpotNames[name])
+			{
+				var obsoleteRow = ui.tableState.spotRows[name];
+				obsoleteRow.parentNode.removeChild(obsoleteRow);
+				delete ui.tableState.spotRows[name];
+			}
+		}
+
+		for (var name in ui.tableState.favoriteSpotRows)
+		{
+			if (!currentFavoriteSpotNames[name])
+			{
+				var obsoleteRow = ui.tableState.favoriteSpotRows[name];
+				obsoleteRow.parentNode.removeChild(obsoleteRow);
+				delete ui.tableState.favoriteSpotRows[name];
+			}
+		}
+
+		// Nothing favorited yet -- hide the whole section (heading, real-time
+		// toggle, and table) rather than showing an empty table with a
+		// placeholder row; there's nothing to toggle real-time updates for
+		// either. Reappears the moment a star is toggled on elsewhere on the page.
+		var hasFavorites = false;
+		for (var name in ui.tableState.favoriteSpotRows) { hasFavorites = true; break; }
+		document.getElementById('favorites-section').style.display = hasFavorites ? '' : 'none';
+
+		ui.populateVersion();
+		ui.populateUptime();
+		document.getElementById("paramDownload").href = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(params, null, 2));
+		document.getElementById("spinner-div").style.visibility = "hidden";
+		ui.refreshParamSaveButtonState();
 	},
 
 	/** @brief Adds row to a table
@@ -655,7 +914,10 @@ var ui = {
 		}
 	},
 
-	/** @brief fill out version box in the bottom left corner of the screen */
+	/** @brief fill out version box in the bottom left corner of the screen.
+	 * The web interface version here is duplicated in esp8266-web-interface.ino's
+	 * /version endpoint (no shared build-time constant between the C++ and JS
+	 * sides) -- keep both in sync when bumping. */
 	populateVersion: function()
 	{
 		var versionDiv = document.getElementById("version");
@@ -663,6 +925,39 @@ var ui = {
 		var firmwareVersion = String(paramsCache.get('version'));
 		versionDiv.innerHTML += "firmware : " + firmwareVersion + "<br>";
 		versionDiv.innerHTML += "web : v2.0"
+	},
+
+	/** @brief format a duration in milliseconds as a short "3d 4h" / "12m 5s" style
+	 * string -- picks the two largest non-zero units so it always stays compact
+	 * enough to fit in the navbar regardless of how long the inverter's been up. */
+	formatUptime: function(ms)
+	{
+		var totalSeconds = Math.floor(ms / 1000);
+		var days = Math.floor(totalSeconds / 86400);
+		var hours = Math.floor((totalSeconds % 86400) / 3600);
+		var minutes = Math.floor((totalSeconds % 3600) / 60);
+		var seconds = totalSeconds % 60;
+
+		if (days > 0) return days + 'd ' + hours + 'h';
+		if (hours > 0) return hours + 'h ' + minutes + 'm';
+		if (minutes > 0) return minutes + 'm ' + seconds + 's';
+		return seconds + 's';
+	},
+
+	/** @brief fill out the uptime footer pinned to the bottom of the navbar.
+	 * The "uptime" spot value is reported in centiseconds (ms/10), not
+	 * milliseconds -- see the firmware's systick reporting -- so it's scaled
+	 * back up before formatting. */
+	populateUptime: function()
+	{
+		var uptimeDiv = document.getElementById("uptime-footer");
+		var uptimeCentiseconds = paramsCache.get('uptime');
+		if (uptimeCentiseconds === null || uptimeCentiseconds === undefined)
+		{
+			uptimeDiv.innerHTML = "";
+			return;
+		}
+		uptimeDiv.innerHTML = "uptime : " + ui.formatUptime(uptimeCentiseconds * 10);
 	},
 
 	/** @brief If beta features are visible, hide them. If hidden, show them. */
@@ -683,7 +978,8 @@ var ui = {
 		}
 	},
 
-	/** @brief If beta features are visible, hide them. If hidden, show them. */
+	/** @brief turn the normal 2s auto-refresh on or off, and reflect that in the
+	 * navbar's own "Auto reload" checkbox. */
 	setAutoReload: function(enable)	{
       var autoReloadCheckbox = document.getElementById('auto-reload-checkbox');
 
@@ -697,6 +993,43 @@ var ui = {
         autoReloadCheckbox.checked = false;
         ui.refreshInFlight = false;
       }
+	},
+
+	/** @brief Hide (or reveal) the "Auto reload" toggle -- used specifically by
+	 * plot mode and favorites-live, since clicking it while either is active would
+	 * bypass pauseAutoReload()'s tracking and start the full 2s poll running
+	 * concurrently with whichever fast loop owns the refresh cycle right now.
+	 * visibility, not display: the div keeps its layout space either way, so
+	 * nothing in the navbar shifts or flickers when this toggles. */
+	setAutoReloadControlVisible: function(visible)
+	{
+		document.getElementById('auto-reload-toggle-div').style.visibility = visible ? '' : 'hidden';
+	},
+
+	/** @brief Pause auto-reload on behalf of some mode that needs the inverter's
+	 * undivided attention for a while (plot, favorites-live, a firmware update, a
+	 * hard reset) -- remembering whatever it was set to first, so resumeAutoReload()
+	 * can put it back afterward instead of unconditionally forcing it back on. Without
+	 * this, a user who had deliberately turned Auto reload off before starting one of
+	 * those would find it silently back on once it finished -- their own preference
+	 * got clobbered rather than restored. */
+	autoReloadPaused: false,
+	autoReloadEnabledBeforePause: false,
+	pauseAutoReload: function()
+	{
+		if (ui.autoReloadPaused) return; // already paused by something else; keep the original saved value
+		ui.autoReloadEnabledBeforePause = ui.autoRefreshEnabled;
+		ui.autoReloadPaused = true;
+		ui.setAutoReload(false);
+	},
+
+	/** @brief counterpart to pauseAutoReload() -- restores whatever it was before, rather
+	 * than assuming it should always end up back on. */
+	resumeAutoReload: function()
+	{
+		if (!ui.autoReloadPaused) return;
+		ui.autoReloadPaused = false;
+		if (ui.autoReloadEnabledBeforePause) ui.setAutoReload(true);
 	},
 
 	setEditMode: function(enabled) {
@@ -749,11 +1082,17 @@ var ui = {
 		bar.style.display = 'block';
 	},
 
-	/** @brief Show notification bar */
-	showCommunicationErrorBar: function() {
+	/** @brief Show notification bar
+	 * @param failureType 'network' if this device never got a response from the ESP
+	 * itself (e.g. its WiFi moved to a different network), 'stm' if the ESP responded
+	 * but couldn't get anything out of the STM. Defaults to 'stm' since that's the
+	 * more common case and the safer assumption if the type is ever missing. */
+	showCommunicationErrorBar: function(failureType) {
 		var bar = document.getElementById('communication-error-bar');
 		bar.classList.remove('is-connecting');
-		bar.querySelector('p').textContent = 'Communication problem between ESP and STM';
+		bar.querySelector('p').textContent = failureType === 'network'
+			? 'Cannot reach the ESP8266. Check that this device is still connected to its WiFi network.'
+			: 'Communication problem between ESP and STM';
 		bar.style.display = 'block';
 	},
 
@@ -813,6 +1152,7 @@ var ui = {
 			var tbl = document.createElement('table');
 			var tbody = document.createElement('tbody');
 			ui.tableState.statusCells = {};
+			ui.tableState.statusRows = {};
 
 			for (var i = 0; i < rowDefs.length; i++)
 			{
@@ -824,14 +1164,11 @@ var ui = {
 				tr.appendChild(valueTd);
 				tbody.appendChild(tr);
 				ui.tableState.statusCells[rowDefs[i][0]] = valueTd;
+				ui.tableState.statusRows[rowDefs[i][0]] = tr;
 			}
 
 			tbl.appendChild(tbody);
 			statusDiv.appendChild(tbl);
-
-			var favoritesBox = document.createElement('div');
-			favoritesBox.id = 'favorites-box';
-			statusDiv.appendChild(favoritesBox);
 
 			ui.tableState.statusInitialized = true;
 		}
@@ -839,13 +1176,17 @@ var ui = {
 		for (var key in values)
 		{
 			var cell = ui.tableState.statusCells[key];
+			var row = ui.tableState.statusRows[key];
+			if (values[key] === undefined || values[key] === null)
+			{
+				row.style.display = 'none';
+				continue;
+			}
+			row.style.display = '';
 			var text = String(values[key]);
 			if (cell.textContent !== text)
 				cell.textContent = text;
 		}
-
-		ui.refreshFavoritesBox();
-
     },
 
     /** @brief execute command entered in the command box on the dashboard */
@@ -879,7 +1220,7 @@ var ui = {
 	uploadFirmwareFile: function()
 	{
 		// disable auto updates so as to not interrupt the update process
-		ui.setAutoReload(false);
+		ui.pauseAutoReload();
 
 		modal.emptyModal('small');
 		modal.showModal('small');
@@ -905,6 +1246,10 @@ var ui = {
 			else {
 				modal.hideModal('small');
 				alert('Error, wrong file type. You must use the "stm32_foc.bin" or "stm32_sine.bin" file to update the firmware');
+				// Rejected before an update actually started, so nothing else will
+				// ever resume auto-reload for this attempt -- do it here instead of
+				// leaving it paused for the rest of the session.
+				ui.resumeAutoReload();
 			}
 			document.getElementById("upload-firmware-bar").innerHTML = "<p>Upload complete</p>";
 			document.getElementById("upload-firmware-bar").style.width = "100%";
@@ -936,7 +1281,13 @@ var ui = {
 			else
 			{
 				uploadFirmwareBar.innerHTML = "<p>Update Done!</p>";
-				setTimeout(function() { modal.hideModal('small'); ui.refresh(); }, 3000);
+				// Previously just a one-off ui.refresh() -- since that doesn't touch
+				// ui.autoRefreshEnabled, and pauseAutoReload() back in
+				// uploadFirmwareFile() left it false, the recurring 2s poll never
+				// came back on its own after this. resumeAutoReload() restores
+				// whatever it was before the update started; the explicit refresh()
+				// alongside it is just to show the post-update state immediately.
+				setTimeout(function() { modal.hideModal('small'); ui.resumeAutoReload(); ui.refresh(); }, 3000);
 				var xhr=new XMLHttpRequest();
 				xhr.open("DELETE", "/edit?f="+file);
 				xhr.send();
@@ -1004,7 +1355,7 @@ var ui = {
 	performHardReset: function()
 	{
 		// disable automatic refresh while we're resetting
-		ui.setAutoReload(false);
+		ui.pauseAutoReload();
 
 		var resetRequest = new XMLHttpRequest();
 		resetRequest.onload = function()
@@ -1016,8 +1367,9 @@ var ui = {
 			msg += "</div>";
 			modal.appendToModal('small', msg);
 			modal.showModal('small');
-			// turn automatic refresh back on
-			ui.setAutoReload(true);
+			// restore whatever auto-refresh was set to before the reset, rather
+			// than unconditionally forcing it back on
+			ui.resumeAutoReload();
 		};
 		resetRequest.open('GET', '/swd/reset?hard', true);
 		resetRequest.send();
@@ -1166,10 +1518,11 @@ var ui = {
 		{
 			if (ui.unsavedParamChanges)
 			{
-				// Amber "needs attention" rather than red "error" -- nothing has failed, it just needs saving.
-				saveButtons[i].style.background = '#f0ad4e';
+				// Pastel "needs attention" red -- softer than the solid #f44336 used for
+				// actual communication errors, so this doesn't read as something broken.
+				saveButtons[i].style.background = '#ef9a9a';
 				saveButtons[i].style.color = '#000';
-				saveButtons[i].style.borderColor = '#eea236';
+				saveButtons[i].style.borderColor = '#e57373';
 			}
 			else
 			{
@@ -1200,6 +1553,22 @@ var ui = {
 		}
 		var row = ui.tableState.paramRows[param];
 		if (!row) return;
+
+		// A bitmask param renders as a group of independent checkboxes rather
+		// than a single input/select -- each one needs re-syncing to whichever
+		// bit it represents, not just the first checkbox found.
+		var bitmaskGroup = row.querySelector('.bitmask-group');
+		if (bitmaskGroup)
+		{
+			var checkboxes = bitmaskGroup.querySelectorAll('input[type=checkbox]');
+			for (var i = 0; i < checkboxes.length; i++)
+			{
+				var bit = Number(checkboxes[i].getAttribute('data-bit'));
+				checkboxes[i].checked = !!(value & bit);
+			}
+			return;
+		}
+
 		var input = row.querySelector('input, select');
 		if (!input) return;
 		if (input.tagName === 'SELECT') {
@@ -1207,6 +1576,50 @@ var ui = {
 		} else {
 			input.value = value;
 		}
+	},
+
+	/** @brief structurally detect a combinable bit-flag enum (e.g. pinswap's
+	 * "1=Currents12, 2=SinCos, 4=PWMOutput13, 8=PWMOutput23") as opposed to a
+	 * mutually exclusive choice (e.g. opmode's "0=Off, 1=Run, ..., 6=AcHeat")
+	 * -- rather than checking whether the param's *current* value happens to
+	 * match a single enum key, which is wrong for any real combination (e.g.
+	 * pinswap=3) and was the reason bitmask params fell back to an uneditable
+	 * read-only list. A sequential/mutually-exclusive enum will almost always
+	 * include a non-power-of-two option (opmode has 3, 5, 6; dirmode has 3;
+	 * potmode has 3, 6; etc.), so requiring every non-zero key to be a power
+	 * of two, with at least 3 of them, reliably tells the two apart for every
+	 * enum this firmware currently defines. */
+	isBitmaskEnum: function(enums)
+	{
+		var nonZeroKeys = [];
+		for (var key in enums)
+		{
+			var n = Number(key);
+			if (n !== 0) nonZeroKeys.push(n);
+		}
+		if (nonZeroKeys.length < 3) return false;
+		for (var i = 0; i < nonZeroKeys.length; i++)
+		{
+			if ((nonZeroKeys[i] & (nonZeroKeys[i] - 1)) !== 0) return false;
+		}
+		return true;
+	},
+
+	/** @brief flip a single bit of a bitmask param and write the resulting
+	 * combined value -- e.g. toggling "SinCos" on for pinswap while
+	 * "Currents12" is already set. */
+	toggleBitmaskParam: function(name, bit, checked)
+	{
+		var entry = paramsCache.getEntry(name);
+		var current = (entry && entry.value) || 0;
+		var next = checked ? (current | bit) : (current & ~bit);
+		ui.showParamUpdateModal(name, next);
+	},
+
+	/** @brief escape a string for safe use inside an HTML attribute value. */
+	escapeAttr: function(str)
+	{
+		return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 	},
 
 	queueParameterWrite: function(param, value)
@@ -1499,7 +1912,7 @@ var ui = {
 						console.log("Found updates in the parameter database");
 						// Show modal asking if params should be updated
 						modal.emptyModal('small');
-						msg = "<p>A new version of the parameter set you are subscribed to in the Parameter Database is available. ";
+						var msg = "<p>A new version of the parameter set you are subscribed to in the Parameter Database is available. ";
 						msg += "Would you like to apply this update to the inverter?</p>";
 						msg += "<div style=\"display:flex\">";
 						msg += "<button onclick=\"ui.parameterDatabaseApplyUpdates();\"><img src=\"/icon-check-circle.png\">Apply</button>";

@@ -28,6 +28,11 @@ a {
     color: #4CAF50;
 }
 
+.pw-toggle {
+    font-size: 0.85em;
+    margin-left: 0.5em;
+}
+
 a:visited {
     color: #4CAF50;
 }
@@ -159,6 +164,7 @@ html, body {
     margin-right: auto;
     display: block;
     float: none;
+    cursor: pointer;
 }
 
 
@@ -217,6 +223,7 @@ form {
     align-items: center;
     flex-grow: 0;
     border-radius: 4px;
+    cursor: pointer;
 }
 
 .butt label:hover {
@@ -238,6 +245,7 @@ button {
     justify-content: center;
     align-items: center;
     border-radius: 4px;
+    cursor: pointer;
 }
 
 button:hover, input[type=file]:hover, input[type=button]:hover {
@@ -268,6 +276,21 @@ select {
     -webkit-appearance: none;
     -moz-appearance: none;
     background: #FFF;
+}
+
+/* Checkbox group for combinable bit-flag params (e.g. pinswap) -- see
+   ui.isBitmaskEnum()/toggleBitmaskParam(). */
+.bitmask-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+}
+
+.bitmask-bit {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
 }
 
 input[type=number] {
@@ -332,6 +355,7 @@ tr:hover {
     align-items: center;
     line-height: 30px;
     padding: 0px;
+    cursor: pointer;
 }
 
 .tablink.is-active {
@@ -360,48 +384,20 @@ tr:hover {
 }
 
 .favorite-toggle {
+    /* Override the global button{} rule's display:flex (block-level), which
+       otherwise pushes this onto its own line instead of sitting inline
+       next to the value name. */
+    display: inline-flex;
     border: none;
     background: none;
     cursor: pointer;
-    padding: 0 0 0 6px;
+    padding: 0 6px 0 0;
     color: #999;
+    vertical-align: middle;
 }
 
 .favorite-toggle.is-favorite {
     color: #d4a017;
-}
-
-#favorites-box {
-    margin-top: 14px;
-    padding-top: 8px;
-    border-top: 1px solid #ddd;
-}
-
-.favorites-heading {
-    font-weight: bold;
-    margin-bottom: 6px;
-}
-
-.favorites-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.favorites-item {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 0.95em;
-}
-
-.favorites-item-name {
-    font-weight: 600;
-}
-
-.favorites-empty {
-    color: #666;
-    font-size: 0.95em;
 }
 
 /* content divs */
@@ -511,6 +507,7 @@ tr:hover {
     float: right;
     font-size: 28px;
     font-weight: bold;
+    cursor: pointer;
 }
 
 .small-modal-container {
@@ -565,6 +562,16 @@ tr:hover {
 .control {
   margin-left: 10px;
   margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The default p{} bottom margin (style.css's global rule) throws off vertical
+   centering here -- an asymmetric margin box doesn't center the same as its
+   content does. */
+.control p {
+  margin: 0;
 }
 
 .beta-feature {
@@ -597,6 +604,21 @@ tr:hover {
     color: #444;
     margin-bottom: auto;
 }
+
+/* Sticks to the bottom of the (scrollable) navbar without needing to restructure
+   it into flexbox -- position:sticky respects the existing float-based layout of
+   everything above it. Background matches #navbar so scrolled-past nav items
+   don't show through underneath it. */
+#uptime-footer {
+    position: sticky;
+    bottom: 0;
+    clear: both;
+    background-color: #4CAF50;
+    text-align: center;
+    font-size: 11px;
+    color: #222;
+    padding: 6px 0;
+}
 /* switch */
 
 /* The switch - the box around the slider */
@@ -606,6 +628,27 @@ tr:hover {
   width: 30px;
   height: 17px;
   margin-right: 10px;
+}
+
+/* A toggle sitting inline in a heading, in the whitespace after short text,
+   rather than in its own control row/sidebar. */
+.section-heading {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+}
+
+.favorites-live-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.7em;
+    font-weight: normal;
+    color: #666;
+}
+
+.inline-toggle {
+    margin-right: 0;
 }
 
 /* Hide default HTML checkbox */
@@ -694,7 +737,7 @@ input:checked + .slider:before {
 
 @media only screen and (max-width: 1000px) {
     #logo {
-        width: 80px;
+        width: 60px;
         height: 50px;
     }
     .buttonimg {

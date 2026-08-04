@@ -56,6 +56,18 @@ const char* host = "inverter";
 bool fastUart = false;
 bool fastUartAvailable = true;
 
+// Deferred AP reconfiguration: applying WiFi.softAP() immediately deauthenticates
+// the very client whose request is asking for the change, so the confirmation
+// response has to have a real chance to be transmitted and acknowledged first.
+// A single blocking delay() in the request handler isn't enough time for that on
+// real hardware, so the actual change is applied a couple of seconds later from
+// loop(), after several more handleClient()/background WiFi ticks have run.
+bool pendingApChange = false;
+String pendingApSSID;
+String pendingApPW;
+unsigned long pendingApChangeAtMillis = 0;
+#define AP_CHANGE_DELAY_MS 2500UL
+
 ESP8266WebServer server(80);
 ESP8266HTTPUpdateServer updater;
 //holds the current upload
@@ -79,6 +91,16 @@ unsigned long bootMillis = 0;
 unsigned long lastRequestMillis = 0;
 bool hadFirstRequest = false;
 WiFiSleepType_t currentWifiSleepType = WIFI_NONE_SLEEP;
+// wifiPowerManagementTick() runs from Ticker's timer-interrupt-like context, which
+// can preempt loop() mid-request. Calling WiFi SDK functions (like setSleepMode)
+// from there risks corrupting an in-flight response if the tick lands while one is
+// still being streamed out -- seen in practice as a truncated body with a
+// Content-Length that no longer matches what was actually sent
+// (ERR_CONTENT_LENGTH_MISMATCH). So the tick only records what it wants; loop()
+// (which runs cooperatively with request handling, never preempting it) is what
+// actually applies it.
+bool wifiSleepChangePending = false;
+WiFiSleepType_t pendingWifiSleepType = WIFI_NONE_SLEEP;
 
 // Called from request handlers that represent real UI activity (polling/page loads).
 // Wakes the radio back up immediately rather than waiting for the next power-tick evaluation.
@@ -118,8 +140,8 @@ void wifiPowerManagementTick()
 
   if (desiredSleepType != currentWifiSleepType)
   {
-    WiFi.setSleepMode(desiredSleepType);
-    currentWifiSleepType = desiredSleepType;
+    pendingWifiSleepType = desiredSleepType;
+    wifiSleepChangePending = true;
   }
 }
 
@@ -277,6 +299,10 @@ bool handleFileRead(String path){
       server.sendContent(line + "\n");
     }
 
+    // Same missing-terminator bug as handleCommand() had -- CONTENT_LENGTH_UNKNOWN
+    // needs an explicit final empty chunk to close out correctly.
+    server.sendContent("");
+
     file.close();
     return true;
   }
@@ -369,8 +395,8 @@ void handleFileCreate(){
 
 void handleFileList() {
   String path = "/";
-  if(server.hasArg("dir")) 
-    String path = server.arg("dir");
+  if(server.hasArg("dir"))
+    path = server.arg("dir");
   //DBG_OUTPUT_PORT.println("handleFileList: " + path);
   Dir dir = SPIFFS.openDir(path);
   path = String();
@@ -412,7 +438,6 @@ static void handleCommand() {
   int repeat = 0;
   char buffer[255];
   size_t len = 0;
-  String output;
 
   if (server.hasArg("repeat"))
     repeat = server.arg("repeat").toInt();
@@ -425,20 +450,76 @@ static void handleCommand() {
   }
 
   sendCommand(cmd);
-  do {
-    memset(buffer,0,sizeof(buffer));
-    len = Serial.readBytes(buffer, sizeof(buffer) - 1);
-    output += buffer;
 
-    if (repeat)
-    {
-      repeat--;
-      Serial.print("!");
-      Serial.readBytes(buffer, 1); //consume "!"
-    }
-  } while (len > 0);
+  // Read the *entire* reply from Serial before doing any network I/O at all --
+  // a prior version of this function called server.sendContent() (a network
+  // send, which can block unpredictably on WiFi/TCP backpressure) periodically
+  // in between Serial reads. That interleaving risked overflowing the ESP8266's
+  // small hardware UART FIFO and silently dropping bytes mid-response while
+  // nothing was calling readBytes() to drain it -- exactly the kind of thing
+  // that shows up as JSON that's syntactically fine but randomly missing
+  // values. Reading everything first, uninterrupted, removes that risk by
+  // construction instead of just giving it more buffer headroom to survive in
+  // (see setup()'s Serial.setRxBufferSize(), which is still in place too, but
+  // shouldn't need to matter for this path anymore).
+  //
+  // Uses one bounded heap allocation rather than String's repeated-reallocation
+  // "+=" (the original design, and the reason this moved away from a single
+  // buffer in the first place) -- 20KB comfortably covers the ~18KB a full
+  // "json" dump has been observed at, with headroom for it to grow.
+  const size_t replyBufSize = 20480;
+  char* replyBuf = (char*)malloc(replyBufSize);
+  size_t replyLen = 0;
+
+  if (replyBuf)
+  {
+    do {
+      memset(buffer,0,sizeof(buffer));
+      len = Serial.readBytes(buffer, sizeof(buffer) - 1);
+
+      if (len > 0 && replyLen + len < replyBufSize)
+      {
+        memcpy(replyBuf + replyLen, buffer, len);
+        replyLen += len;
+      }
+
+      if (repeat)
+      {
+        repeat--;
+        Serial.print("!");
+        Serial.readBytes(buffer, 1); //consume "!"
+      }
+    } while (len > 0);
+  }
+
   server.sendHeader("Access-Control-Allow-Origin","*");
-  server.send(200, "text/json", output);
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/json", "");
+
+  if (replyBuf)
+  {
+    // All reading is done by this point -- these sendContent() calls can take
+    // however long they take without risking any more Serial data loss. Still
+    // batched, purely to avoid one TCP packet per tiny fixed-size Serial chunk
+    // (setup() enables setNoDelay(), so every sendContent() call goes out as
+    // its own immediate packet).
+    const size_t sendBatchSize = 1024;
+    for (size_t offset = 0; offset < replyLen; offset += sendBatchSize)
+    {
+      size_t chunkLen = (offset + sendBatchSize <= replyLen) ? sendBatchSize : (replyLen - offset);
+      char savedByte = replyBuf[offset + chunkLen];
+      replyBuf[offset + chunkLen] = 0;
+      server.sendContent(replyBuf + offset);
+      replyBuf[offset + chunkLen] = savedByte;
+    }
+    free(replyBuf);
+  }
+
+  // Chunked transfer encoding (CONTENT_LENGTH_UNKNOWN above) needs an explicit
+  // final empty chunk to terminate correctly -- matches the pattern already
+  // used by every other chunked handler in this file (/swd/zero, /swd/hex,
+  // /swd/mem/flash).
+  server.sendContent("");
 }
 
 static uint32_t crc32_word(uint32_t Crc, uint32_t Data)
@@ -468,16 +549,26 @@ static void handleUpdate()
 {
   noteClientActivity();
   if(!server.hasArg("step") || !server.hasArg("file")) {server.send(500, "text/plain", "BAD ARGS"); return;}
+
+  // MAX_PAGE_SIZE_BYTES bounds a fixed-size stack buffer below -- pagesize is
+  // client-supplied, and sizing a stack array directly from it (as this used to)
+  // let an oversized value overflow the stack and crash the device. Resolved
+  // (and clamped) before computing `pages` too: that used to run against the
+  // still-default 1024 regardless of a pagesize override applied afterward,
+  // reporting a page count that didn't match the chunking actually used below.
+  const size_t MAX_PAGE_SIZE_BYTES = 4096;
   size_t PAGE_SIZE_BYTES = 1024;
+  if (server.hasArg("pagesize"))
+  {
+    long requestedPageSize = server.arg("pagesize").toInt();
+    if (requestedPageSize > 0 && (size_t)requestedPageSize <= MAX_PAGE_SIZE_BYTES)
+      PAGE_SIZE_BYTES = requestedPageSize;
+  }
+
   int step = server.arg("step").toInt();
   File file = SPIFFS.open(server.arg("file"), "r");
   int pages = (file.size() + PAGE_SIZE_BYTES - 1) / PAGE_SIZE_BYTES;
   String message;
-
-  if (server.hasArg("pagesize"))
-  {
-    PAGE_SIZE_BYTES = server.arg("pagesize").toInt();
-  }
 
   if (step == -1)
   {
@@ -508,17 +599,17 @@ static void handleUpdate()
   {
     bool repeat = true;
     file.seek(step * PAGE_SIZE_BYTES);
-    char buffer[PAGE_SIZE_BYTES];
-    size_t bytesRead = file.readBytes(buffer, sizeof(buffer));
+    char buffer[MAX_PAGE_SIZE_BYTES];
+    size_t bytesRead = file.readBytes(buffer, PAGE_SIZE_BYTES);
 
     while (bytesRead < PAGE_SIZE_BYTES)
       buffer[bytesRead++] = 0xff;
-    
+
     uint32_t crc = crc32((uint32_t*)buffer, PAGE_SIZE_BYTES / 4, 0xffffffff);
 
     while (repeat)
     {
-      Serial.write(buffer, sizeof(buffer));
+      Serial.write(buffer, PAGE_SIZE_BYTES);
       while (!Serial.available());
       char res = Serial.read();
 
@@ -554,33 +645,40 @@ static void handleUpdate()
 static void handleWifi()
 {
   noteClientActivity();
-  bool updated = true;
-  if(server.hasArg("apSSID") && server.hasArg("apPW")) 
+  bool apChanged = server.hasArg("apSSID") && server.hasArg("apPW");
+  bool staChanged = server.hasArg("staSSID") && server.hasArg("staPW");
+  String apSSID = server.arg("apSSID");
+  String apPW = server.arg("apPW");
+  String staSSID = server.arg("staSSID");
+  String staPW = server.arg("staPW");
+
+  if(!apChanged && !staChanged)
   {
-    WiFi.softAP(server.arg("apSSID").c_str(), server.arg("apPW").c_str());
-  }
-  else if(server.hasArg("staSSID") && server.hasArg("staPW")) 
-  {
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.begin(server.arg("staSSID").c_str(), server.arg("staPW").c_str());
-  }
-  else
-  {
-    File file = SPIFFS.open("/wifi.html", "r");
-    String html = file.readString();
-    file.close();
-    html.replace("%staSSID%", WiFi.SSID());
-    html.replace("%apSSID%", WiFi.softAPSSID());
-    html.replace("%staIP%", WiFi.localIP().toString());
-    server.send(200, "text/html", html);
-    updated = false;
+    String json = "{\"apSSID\":\"" + WiFi.softAPSSID() + "\",\"staSSID\":\"" + WiFi.SSID() +
+      "\",\"staIP\":\"" + WiFi.localIP().toString() + "\"}";
+    server.send(200, "application/json", json);
+    return;
   }
 
-  if (updated)
+  // Acknowledge before applying anything -- for an AP change this response may
+  // or may not reach the client before the radio restarts below (deferred a
+  // couple of seconds to give it a chance), but the client-side UI no longer
+  // depends on it: it already warned before submitting and shows its own
+  // "restarting, reconnect if needed" notice regardless of whether this
+  // request completes.
+  server.send(200, "text/plain", "ok");
+
+  if (apChanged)
   {
-    File file = SPIFFS.open("/wifi-updated.html", "r");
-    size_t sent = server.streamFile(file, getContentType("wifi-updated.html"));
-    file.close();    
+    pendingApSSID = apSSID;
+    pendingApPW = apPW;
+    pendingApChange = true;
+    pendingApChangeAtMillis = millis() + AP_CHANGE_DELAY_MS;
+  }
+  else if (staChanged)
+  {
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.begin(staSSID.c_str(), staPW.c_str());
   }
 }
 
@@ -600,6 +698,16 @@ void staCheck(){
 }
 
 void setup(void){
+  // Default hardware RX buffer is only 128 bytes -- at the 921600 baud "fastuart"
+  // rate, that's ~1.4ms of headroom before an overflow silently drops bytes. That
+  // used to be enough because handleCommand() read Serial continuously with
+  // nothing else in between; now it periodically calls server.sendContent() (a
+  // network operation -- WiFi ACK/TCP backpressure delays are easily a few ms)
+  // interleaved with those reads, and any such call that runs longer than the
+  // hardware FIFO can cover means dropped bytes -- showing up as JSON that looks
+  // syntactically fine but is randomly missing values, not a parse failure.
+  // Must be called before Serial.begin() to take effect.
+  Serial.setRxBufferSize(2048);
   Serial.begin(115200);
   Serial.setTimeout(100);
   SPIFFS.begin();
@@ -642,7 +750,13 @@ void setup(void){
   server.on("/cmd", handleCommand);
   server.on("/fwupdate", handleUpdate);
   server.on("/baud", handleBaud);
-  server.on("/version", [](){ server.send(200, "text/plain", "1.1.R"); });
+  // Reports the web interface's own version (not the STM32 firmware's, which is
+  // exposed separately as the "version" spot value over /cmd). Nothing in this
+  // repo currently calls this endpoint -- it exists for external tooling/scripts
+  // to identify what they're talking to -- but it had drifted out of sync with
+  // the "web : vX.X" string shown in the navbar (ui.js's populateVersion()).
+  // Keep the two in sync when bumping.
+  server.on("/version", [](){ server.send(200, "text/plain", "v2.0"); });
   server.on("/swd/begin", []() {
     noteClientActivity();
     // See if we can communicate. If so, return information about the target.
@@ -852,21 +966,36 @@ void setup(void){
       server.setContentLength(addrEnd - addr + 1); //CONTENT_LENGTH_UNKNOWN
       server.send(200, "application/octet-stream", "");
 
+      // Was server.sendContent(String(byte)) -- for a uint8_t, String(unsigned char)
+      // renders its decimal text ("65"), not the raw byte 0x41, so every downloaded
+      // .bin was corrupted text instead of binary. Batching into a buffer and using
+      // client().write() (length-aware, so an embedded 0x00 byte -- entirely normal
+      // in firmware binaries -- doesn't get mistaken for a string terminator) also
+      // avoids sending one TCP packet per single byte across the whole flash region.
+      const size_t sendBufSize = 512;
+      uint8_t sendBuf[sendBufSize];
+      size_t sendBufLen = 0;
+
       uint32_t addrNext = addr;
       do {
 
         //Serial.printf("------ %08x ------\n", addrNext);
 
-        //uint8_t* buff;
-        //swd.binDump(addrNext, buff);
-        //server.sendContent(String((char *)buff));
-        
         uint8_t byte;
         swd.memLoadByte(addrNext, byte);
-        server.sendContent(String(byte));
+        sendBuf[sendBufLen++] = byte;
+
+        if (sendBufLen == sendBufSize)
+        {
+          server.client().write(sendBuf, sendBufLen);
+          sendBufLen = 0;
+        }
 
         addrNext++;
       } while (addrNext <= addrEnd);
+
+      if (sendBufLen > 0)
+        server.client().write(sendBuf, sendBufLen);
 
       server.sendContent(""); //end stream
 
@@ -991,4 +1120,17 @@ void loop(void){
   server.handleClient();
   ArduinoOTA.handle();
   // note: ArduinoOTA.handle() calls MDNS.update();
+
+  if (pendingApChange && (long)(millis() - pendingApChangeAtMillis) >= 0)
+  {
+    pendingApChange = false;
+    WiFi.softAP(pendingApSSID.c_str(), pendingApPW.c_str());
+  }
+
+  if (wifiSleepChangePending)
+  {
+    wifiSleepChangePending = false;
+    WiFi.setSleepMode(pendingWifiSleepType);
+    currentWifiSleepType = pendingWifiSleepType;
+  }
 }
