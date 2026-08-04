@@ -464,8 +464,7 @@ static void handleCommand() {
   // shouldn't need to matter for this path anymore).
   //
   // Uses one bounded heap allocation rather than String's repeated-reallocation
-  // "+=" (the original design, and the reason this moved away from a single
-  // buffer in the first place) -- 20KB comfortably covers the ~18KB a full
+  // "+=" (the original design) -- 20KB comfortably covers the ~18KB a full
   // "json" dump has been observed at, with headroom for it to grow.
   const size_t replyBufSize = 20480;
   char* replyBuf = (char*)malloc(replyBufSize);
@@ -492,34 +491,17 @@ static void handleCommand() {
     } while (len > 0);
   }
 
+  // A single length-explicit send instead of CONTENT_LENGTH_UNKNOWN + batched
+  // sendContent() calls -- that chunked-response machinery was only ever needed
+  // by an earlier design that streamed the reply out while still reading it.
+  // Now that the whole reply is read (and its length known) before any network
+  // I/O happens, there's nothing left to stream: this overload sends replyBuf
+  // as one ordinary Content-Length response, binary-safe (it's told the exact
+  // length, not scanning for a null terminator), with no manual chunk-batching
+  // or terminator needed.
   server.sendHeader("Access-Control-Allow-Origin","*");
-  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server.send(200, "text/json", "");
-
-  if (replyBuf)
-  {
-    // All reading is done by this point -- these sendContent() calls can take
-    // however long they take without risking any more Serial data loss. Still
-    // batched, purely to avoid one TCP packet per tiny fixed-size Serial chunk
-    // (setup() enables setNoDelay(), so every sendContent() call goes out as
-    // its own immediate packet).
-    const size_t sendBatchSize = 1024;
-    for (size_t offset = 0; offset < replyLen; offset += sendBatchSize)
-    {
-      size_t chunkLen = (offset + sendBatchSize <= replyLen) ? sendBatchSize : (replyLen - offset);
-      char savedByte = replyBuf[offset + chunkLen];
-      replyBuf[offset + chunkLen] = 0;
-      server.sendContent(replyBuf + offset);
-      replyBuf[offset + chunkLen] = savedByte;
-    }
-    free(replyBuf);
-  }
-
-  // Chunked transfer encoding (CONTENT_LENGTH_UNKNOWN above) needs an explicit
-  // final empty chunk to terminate correctly -- matches the pattern already
-  // used by every other chunked handler in this file (/swd/zero, /swd/hex,
-  // /swd/mem/flash).
-  server.sendContent("");
+  server.send(200, "text/json", replyBuf ? replyBuf : "", replyLen);
+  if (replyBuf) free(replyBuf);
 }
 
 static uint32_t crc32_word(uint32_t Crc, uint32_t Data)
@@ -750,13 +732,6 @@ void setup(void){
   server.on("/cmd", handleCommand);
   server.on("/fwupdate", handleUpdate);
   server.on("/baud", handleBaud);
-  // Reports the web interface's own version (not the STM32 firmware's, which is
-  // exposed separately as the "version" spot value over /cmd). Nothing in this
-  // repo currently calls this endpoint -- it exists for external tooling/scripts
-  // to identify what they're talking to -- but it had drifted out of sync with
-  // the "web : vX.X" string shown in the navbar (ui.js's populateVersion()).
-  // Keep the two in sync when bumping.
-  server.on("/version", [](){ server.send(200, "text/plain", "v2.0"); });
   server.on("/swd/begin", []() {
     noteClientActivity();
     // See if we can communicate. If so, return information about the target.

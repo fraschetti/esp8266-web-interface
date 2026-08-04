@@ -915,9 +915,13 @@ var ui = {
 	},
 
 	/** @brief fill out version box in the bottom left corner of the screen.
-	 * The web interface version here is duplicated in esp8266-web-interface.ino's
-	 * /version endpoint (no shared build-time constant between the C++ and JS
-	 * sides) -- keep both in sync when bumping. */
+	 * This is the only place the web interface's own version lives -- it used
+	 * to also be duplicated in a GET /version endpoint on the .ino side, which
+	 * nothing in the UI actually called and which had already drifted out of
+	 * sync with this string once. Removed rather than fetched from, since
+	 * fetching it would just trade "two hardcoded copies that can drift" for
+	 * "an extra round-trip to fetch a value that changes on release, not on
+	 * every load" -- not worth it for one string. */
 	populateVersion: function()
 	{
 		var versionDiv = document.getElementById("version");
