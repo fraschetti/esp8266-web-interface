@@ -497,16 +497,26 @@ static void handleCommand() {
   // call -- reasoning that once the whole reply is read (and its length known)
   // before any network I/O happens, there's nothing left to "stream", so the
   // chunked machinery below was unneeded complexity left over from an earlier
-  // design. That reasoning was wrong in practice: confirmed on real hardware
-  // that switching to the single explicit-Content-Length send reintroduced
-  // ERR_CONTENT_LENGTH_MISMATCH. A single call handing a large buffer to
-  // sendContent()/the underlying client write blocks for the whole transfer in
-  // one uninterrupted stretch; several smaller sendContent() calls each return
-  // control in between, which seems to matter here even though nothing else in
-  // this function is doing Serial I/O anymore during the send -- something in
-  // the WiFi/TCP stack apparently still needs those gaps. Reverted back to
-  // chunked + batched sending; the malloc'd-buffer/read-everything-first part
-  // of the earlier fix is unrelated and stays as-is.
+  // design. Confirmed on real hardware that this reintroduced
+  // ERR_CONTENT_LENGTH_MISMATCH, and dug into why: it's not that a single big
+  // write blocks any differently at the socket level -- ESP8266WebServer's
+  // send() and sendContent() both bottom out in the same Stream::sendGeneric()
+  // loop, which already chunks by the TCP buffer's actual availableForWrite()
+  // and yields every iteration regardless of how big a buffer you hand it in
+  // one call. The real difference is which HTTP framing gets used:
+  // setContentLength(CONTENT_LENGTH_UNKNOWN) below makes _prepareHeader() send
+  // Transfer-Encoding: chunked instead of Content-Length, and each
+  // sendContent() call becomes one self-delimited chunk on the wire. A
+  // Content-Length response holds the entire transfer to one exact byte-count
+  // promise from the first byte; if the connection ends even slightly short of
+  // that for any reason, the browser's diagnosis is specifically
+  // ERR_CONTENT_LENGTH_MISMATCH. Chunked framing has no such cumulative
+  // promise to violate -- the same underlying interruption (root cause still
+  // unconfirmed; possibly a recurrence of the WiFi-Ticker/ISR timing issue
+  // fixed elsewhere in this file, possibly something else) just doesn't
+  // surface as a hard failure under it. Reverted back to chunked + batched
+  // sending; the malloc'd-buffer/read-everything-first part of the earlier
+  // fix is unrelated and stays as-is.
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/json", "");
 
