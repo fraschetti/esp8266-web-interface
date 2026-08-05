@@ -43,10 +43,27 @@ var paramsCache = {
       {
         if ( name in paramsCache.data ) {
           if ( paramsCache.data[name].enums ) {
-                return paramsCache.data[name].enums[paramsCache.data[name].value];
+            // A direct key hit is a mutually-exclusive enum (e.g. opmode=2 -> "Run").
+            // No hit doesn't mean "unknown" -- it can also be a combinable bit-flag
+            // param (e.g. status) whose current value is a combination with no single
+            // matching key, in which case the individual active flags need joining
+            // instead. Without this, callers like refreshStatusBox() got back
+            // undefined for any combined status value -- indistinguishable from a
+            // failed fetch (undefined == null), so the status box silently blanked
+            // out instead of showing the combined flags.
+            if ( paramsCache.data[name].enums[paramsCache.data[name].value] ) {
+              return paramsCache.data[name].enums[paramsCache.data[name].value];
             } else {
-              return paramsCache.data[name].value;
+              var active = [];
+              for (var key in paramsCache.data[name].enums) {
+                if (paramsCache.data[name].value & key)
+                  active.push(paramsCache.data[name].enums[key]);
+              }
+              return active.join('|');
             }
+          } else {
+            return paramsCache.data[name].value;
+          }
         }
       }
       return null;
