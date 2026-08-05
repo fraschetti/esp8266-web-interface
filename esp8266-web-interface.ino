@@ -74,77 +74,6 @@ ESP8266HTTPUpdateServer updater;
 File fsUploadFile;
 Ticker sta_tick;
 
-// WIFI POWER MANAGEMENT
-// We always run WIFI_AP_STA, so the SoftAP's own beacon/probe-response duty keeps the radio
-// waking up regardless of sleep type -- these tiers mainly affect the STA side's power draw,
-// not whether the AP stays visible/connectable.
-// Tiers, from most responsive/highest power to least responsive/lowest power:
-//   WIFI_NONE_SLEEP  - during the post-boot warmup window, or while requests are actively coming in
-//   WIFI_MODEM_SLEEP - no request in a while, but not long enough to call it fully idle
-//   WIFI_LIGHT_SLEEP - no request for a long while (covers both "client connected but silent"
-//                      and "nobody connected at all" -- both just look like "no requests" here)
-#define WIFI_POWER_WARMUP_MS     120000UL // stay fully awake for this long after boot regardless of activity
-#define WIFI_POWER_IDLE_MS        30000UL // no request for this long -> allow modem sleep
-#define WIFI_POWER_DEEP_IDLE_MS  120000UL // no request for this long -> allow light sleep
-Ticker wifi_power_tick;
-unsigned long bootMillis = 0;
-unsigned long lastRequestMillis = 0;
-bool hadFirstRequest = false;
-WiFiSleepType_t currentWifiSleepType = WIFI_NONE_SLEEP;
-// wifiPowerManagementTick() runs from Ticker's timer-interrupt-like context, which
-// can preempt loop() mid-request. Calling WiFi SDK functions (like setSleepMode)
-// from there risks corrupting an in-flight response if the tick lands while one is
-// still being streamed out -- seen in practice as a truncated body with a
-// Content-Length that no longer matches what was actually sent
-// (ERR_CONTENT_LENGTH_MISMATCH). So the tick only records what it wants; loop()
-// (which runs cooperatively with request handling, never preempting it) is what
-// actually applies it.
-bool wifiSleepChangePending = false;
-WiFiSleepType_t pendingWifiSleepType = WIFI_NONE_SLEEP;
-
-// Called from request handlers that represent real UI activity (polling/page loads).
-// Wakes the radio back up immediately rather than waiting for the next power-tick evaluation.
-void noteClientActivity()
-{
-  lastRequestMillis = millis();
-  hadFirstRequest = true;
-  if (currentWifiSleepType != WIFI_NONE_SLEEP)
-  {
-    WiFi.setSleepMode(WIFI_NONE_SLEEP);
-    currentWifiSleepType = WIFI_NONE_SLEEP;
-  }
-}
-
-// Periodically re-evaluated; only handles winding sleep back DOWN during inactivity --
-// waking back up happens immediately in noteClientActivity() above.
-void wifiPowerManagementTick()
-{
-  unsigned long now = millis();
-  bool warmingUp = !hadFirstRequest && (now - bootMillis < WIFI_POWER_WARMUP_MS);
-  WiFiSleepType_t desiredSleepType;
-
-  if (warmingUp)
-  {
-    desiredSleepType = WIFI_NONE_SLEEP;
-  }
-  else
-  {
-    unsigned long idleMs = now - lastRequestMillis;
-    if (idleMs < WIFI_POWER_IDLE_MS)
-      desiredSleepType = WIFI_NONE_SLEEP;
-    else if (idleMs < WIFI_POWER_DEEP_IDLE_MS)
-      desiredSleepType = WIFI_MODEM_SLEEP;
-    else
-      desiredSleepType = WIFI_LIGHT_SLEEP;
-  }
-
-  if (desiredSleepType != currentWifiSleepType)
-  {
-    pendingWifiSleepType = desiredSleepType;
-    wifiSleepChangePending = true;
-  }
-}
-
 //SWD over ESP8266
 /*
   https://github.com/scanlime/esp8266-arm-swd
@@ -259,7 +188,6 @@ String getContentType(String filename){
 
 bool handleFileRead(String path){
   //DBG_OUTPUT_PORT.println("handleFileRead: " + path);
-  noteClientActivity();
   if(path.endsWith("/")) path += "index.html";
   String filename = path.substring(path.lastIndexOf('/') + 1);
   String contentType = getContentType(path);
@@ -430,7 +358,6 @@ static void sendCommand(String cmd)
 }
 
 static void handleCommand() {
-  noteClientActivity();
   const int cmdBufSize = 128;
   if(!server.hasArg("cmd")) {server.send(500, "text/plain", "BAD ARGS"); return;}
 
@@ -512,11 +439,9 @@ static void handleCommand() {
   // that for any reason, the browser's diagnosis is specifically
   // ERR_CONTENT_LENGTH_MISMATCH. Chunked framing has no such cumulative
   // promise to violate -- the same underlying interruption (root cause still
-  // unconfirmed; possibly a recurrence of the WiFi-Ticker/ISR timing issue
-  // fixed elsewhere in this file, possibly something else) just doesn't
-  // surface as a hard failure under it. Reverted back to chunked + batched
-  // sending; the malloc'd-buffer/read-everything-first part of the earlier
-  // fix is unrelated and stays as-is.
+  // unconfirmed) just doesn't surface as a hard failure under it. Reverted
+  // back to chunked + batched sending; the malloc'd-buffer/read-everything-
+  // first part of the earlier fix is unrelated and stays as-is.
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/json", "");
 
@@ -569,7 +494,6 @@ static uint32_t crc32(uint32_t* data, uint32_t len, uint32_t crc)
 
 static void handleUpdate()
 {
-  noteClientActivity();
   if(!server.hasArg("step") || !server.hasArg("file")) {server.send(500, "text/plain", "BAD ARGS"); return;}
 
   // MAX_PAGE_SIZE_BYTES bounds a fixed-size stack buffer below -- pagesize is
@@ -666,7 +590,6 @@ static void handleUpdate()
 
 static void handleWifi()
 {
-  noteClientActivity();
   bool apChanged = server.hasArg("apSSID") && server.hasArg("apPW");
   bool staChanged = server.hasArg("staSSID") && server.hasArg("staPW");
   String apSSID = server.arg("apSSID");
@@ -742,11 +665,6 @@ void setup(void){
   WiFi.begin();
   sta_tick.attach(10, staCheck);
 
-  WiFi.setSleepMode(WIFI_NONE_SLEEP);
-  bootMillis = millis();
-  lastRequestMillis = bootMillis;
-  wifi_power_tick.attach(2, wifiPowerManagementTick);
-
   MDNS.begin(host);
 
   updater.setup(&server);
@@ -773,7 +691,6 @@ void setup(void){
   server.on("/fwupdate", handleUpdate);
   server.on("/baud", handleBaud);
   server.on("/swd/begin", []() {
-    noteClientActivity();
     // See if we can communicate. If so, return information about the target.
     // This shouldn't reset the target, but it does need to communicate,
     // and the debug port itself will be reset.
@@ -793,7 +710,6 @@ void setup(void){
     }
   });
   server.on("/swd/uid", []() {
-    noteClientActivity();
     // STM32F103 Reference Manual, Chapter 30.2 Unique device ID register (96 bits)
     // http://www.st.com/st-web-ui/static/active/en/resource/technical/document/reference_manual/CD00171190.pdf
 
@@ -814,7 +730,6 @@ void setup(void){
     server.send(200, "application/json", String(output));
   });
   server.on("/swd/halt", []() {
-    noteClientActivity();
     if (swd.begin()) {
       char output[128];
       snprintf(output, sizeof output, "{\"halt\": \"%s\"}", swd.debugHalt() ? "true" : "false");
@@ -824,7 +739,6 @@ void setup(void){
     }
   });
   server.on("/swd/run", []() {
-    noteClientActivity();
     if (swd.begin()) {
       char output[128];
       snprintf(output, sizeof output, "{\"run\": \"%s\"}", swd.debugRun() ? "true" : "false");
@@ -834,7 +748,6 @@ void setup(void){
     }
   });
   server.on("/swd/reset", []() {
-    noteClientActivity();
     if (swd.begin()) {
       bool debugHalt = swd.debugHalt();
       bool debugReset = false;
@@ -852,7 +765,6 @@ void setup(void){
     }
   });
   server.on("/swd/zero", []() {
-    noteClientActivity();
 
     char output[128];
 
@@ -924,7 +836,6 @@ void setup(void){
     }
   });
   server.on("/swd/hex", []() {
-    noteClientActivity();
 
     if (swd.begin()) {
 
@@ -962,7 +873,6 @@ void setup(void){
     }
   });
   server.on("/swd/bin", []() {
-    noteClientActivity();
 
     if (swd.begin()) {
 
@@ -1019,7 +929,6 @@ void setup(void){
     }
   });
   server.on("/swd/mem/flash", []() {
-    noteClientActivity();
 
     char output[128];
 
@@ -1140,12 +1049,5 @@ void loop(void){
   {
     pendingApChange = false;
     WiFi.softAP(pendingApSSID.c_str(), pendingApPW.c_str());
-  }
-
-  if (wifiSleepChangePending)
-  {
-    wifiSleepChangePending = false;
-    WiFi.setSleepMode(pendingWifiSleepType);
-    currentWifiSleepType = pendingWifiSleepType;
   }
 }
