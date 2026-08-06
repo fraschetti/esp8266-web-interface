@@ -957,21 +957,20 @@ var ui = {
 		uptimeDiv.innerHTML = "uptime : " + ui.formatUptime(uptimeCentiseconds * 10);
 	},
 
-	/** @brief If beta features are visible, hide them. If hidden, show them. */
+	/** @brief If beta features are visible, hide them. If hidden, show them.
+	 * Toggles the native `hidden` property rather than forcing a specific
+	 * style.display value -- beta-feature elements aren't all the same tag
+	 * (a <h3>, a <form>, two <a>s), and forcing them all to "block" broke the
+	 * <form>'s and one <a>'s CSS-intended `display: inline` (see style.css's
+	 * `form` rule), pushing them onto their own line instead of sitting
+	 * inline with their neighbors like the non-beta buttons around them. */
 	toggleBetaFeaturesVisibility: function() {
 		var betaFeatures = document.getElementsByClassName('beta-feature');
         var betaFeaturesCheckbox = document.getElementById('beta-features-checkbox');
 
 		for ( var i = 0; i < betaFeatures.length; i++ )
 		{
-			if ( betaFeaturesCheckbox.checked )
-			{
-        betaFeatures[i].style.display = 'block';
-			}
-			else
-			{
-				betaFeatures[i].style.display = 'none';
-			}
+			betaFeatures[i].hidden = !betaFeaturesCheckbox.checked;
 		}
 	},
 
