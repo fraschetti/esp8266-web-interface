@@ -610,6 +610,14 @@ static void handleUpdate()
 
   int step = server.arg("step").toInt();
   File file = SPIFFS.open(server.arg("file"), "r");
+  // Without this check, an invalid/missing file (bad "file" arg) doesn't fail
+  // here -- file.size()/seek()/readBytes() all silently no-op/return 0 on an
+  // unopened File (see File::read()/seek()/size() null-checking _p in FS.cpp),
+  // so every page read below comes up 0 bytes and the short-read padding loop
+  // fills the entire page with 0xff. That page still gets checksummed and
+  // transmitted to the inverter's bootloader as if it were real firmware data,
+  // instead of this request failing with a clear error.
+  if(!file) {server.send(500, "text/plain", "File Open Failed"); return;}
   int pages = (file.size() + PAGE_SIZE_BYTES - 1) / PAGE_SIZE_BYTES;
   String message;
 
