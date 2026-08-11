@@ -56,6 +56,13 @@ const char* host = "inverter";
 bool fastUart = false;
 bool fastUartAvailable = true;
 
+// Consecutive sendCommand() calls (in handleCommand() only) whose echo came
+// back empty/mismatched -- i.e. the link looks broken at the current baud,
+// not just "this particular command had nothing to report". Reset to 0 on
+// any good echo. See handleCommand()'s use of COMM_FAILURE_THRESHOLD.
+uint8_t consecutiveCommFailures = 0;
+const uint8_t COMM_FAILURE_THRESHOLD = 3;
+
 // Deferred AP reconfiguration: applying WiFi.softAP() immediately deauthenticates
 // the very client whose request is asking for the change, so the confirmation
 // response has to have a real chance to be transmitted and acknowledged first.
@@ -187,6 +194,11 @@ String getContentType(String filename){
 }
 
 bool handleFileRead(String path){
+  // Must be set here, not in setup(): server.client() before a request is
+  // actually in flight refers to an empty placeholder connection, so
+  // setNoDelay() called any earlier is a silent no-op.
+  server.client().setNoDelay(1);
+
   //DBG_OUTPUT_PORT.println("handleFileRead: " + path);
   if(path.endsWith("/")) path += "index.html";
   String filename = path.substring(path.lastIndexOf('/') + 1);
@@ -346,7 +358,11 @@ void handleFileList() {
   server.send(200, "text/json", output);
 }
 
-static void sendCommand(String cmd)
+// Returns the echoed command line (PROTOCOL.md: "Commands must be echoed
+// back to the ESP8266"). On a healthy link at the current baud this equals
+// cmd exactly; empty (timeout) or anything else indicates the link is
+// broken/mismatched right now, independent of whatever response follows.
+static String sendCommand(String cmd)
 {
   Serial.print("\n");
   delay(1);
@@ -354,10 +370,13 @@ static void sendCommand(String cmd)
     Serial.read(); //flush all previous output
   Serial.print(cmd);
   Serial.print("\n");
-  Serial.readStringUntil('\n'); //consume echo  
+  return Serial.readStringUntil('\n'); //echo
 }
 
 static void handleCommand() {
+  // See handleFileRead() for why this can't live in setup() instead.
+  server.client().setNoDelay(1);
+
   const int cmdBufSize = 128;
   if(!server.hasArg("cmd")) {server.send(500, "text/plain", "BAD ARGS"); return;}
 
@@ -372,11 +391,64 @@ static void handleCommand() {
   if (!fastUart && fastUartAvailable)
   {
     sendCommand("fastuart");
-    Serial.begin(921600);
-    fastUart = true;
+    // Response format differs across openinverter firmware versions -- some
+    // (current libopeninv, e.g. stm32-sine) prefix a blank line before "OK",
+    // older ones (e.g. stm32-island's pinned libopeninv, stm32-charger) send
+    // "OK" immediately. Per PROTOCOL.md, fastuart's success response "must
+    // begin OK".
+    //
+    // Read one line; if it comes back blank, that's the current-libopeninv
+    // leading blank line -- but only chase a second line if Serial.available()
+    // shows more is already arriving, so genuine silence (no peer there)
+    // resolves in one read instead of two. readStringUntil('\n') returns as
+    // soon as an actual line shows up, unlike Serial.readString() which
+    // always waits out the full remaining timeout even after "OK" has
+    // already fully arrived -- wasted time on the common success path.
+    String response = Serial.readStringUntil('\n');
+    response.trim();
+    if (response.length() == 0 && Serial.available())
+      response = Serial.readStringUntil('\n');
+    response.trim();
+
+    // Firmware that doesn't support fastuart at all responds either
+    // "fastuart not available" (current libopeninv, when explicitly disabled
+    // -- e.g. stm32-vcu in RS232 mode) or the generic "Unknown command
+    // sequence" (older firmware that never registered the command) -- either
+    // means stop retrying every request. Empty/timeout means the peer just
+    // isn't there yet (e.g. not powered on before the ESP), so fastUart and
+    // fastUartAvailable are both left as-is and the next poll retries the
+    // whole handshake -- that's what makes this boot-order independent.
+    if (response.startsWith("OK"))
+    {
+      Serial.begin(921600);
+      fastUart = true;
+      consecutiveCommFailures = 0;
+    }
+    else if (response.startsWith("fastuart not available") || response.startsWith("Unknown command sequence"))
+    {
+      fastUartAvailable = false;
+    }
   }
 
-  sendCommand(cmd);
+  String echo = sendCommand(cmd);
+  if (echo == cmd)
+  {
+    consecutiveCommFailures = 0;
+  }
+  else if (fastUart && ++consecutiveCommFailures >= COMM_FAILURE_THRESHOLD)
+  {
+    // The link looked fine at handshake time but has now gone quiet/garbled
+    // for several requests in a row -- e.g. the inverter/simulator lost
+    // power or rebooted mid-session. Drop back to the default baud so the
+    // *next* request re-runs the handshake above, instead of continuing to
+    // talk at a baud rate the peer may no longer be listening at. A single
+    // bad echo isn't enough on its own -- that's as likely to be one-off
+    // line noise as an actual break, and re-handshaking costs a couple of
+    // round trips that aren't worth paying for a false alarm.
+    Serial.begin(115200);
+    fastUart = false;
+    consecutiveCommFailures = 0;
+  }
 
   // Read the *entire* reply from Serial before doing any network I/O at all --
   // a prior version of this function called server.sendContent() (a network
@@ -399,6 +471,18 @@ static void handleCommand() {
 
   if (replyBuf)
   {
+    // Serial.readBytes() resets its own internal timeout on every byte
+    // received (Stream::timedRead()), so this loop's "keep reading as long
+    // as data keeps arriving" condition (len > 0) has no ceiling of its own
+    // -- correct for draining a large, slow-but-genuine reply without giving
+    // up early, but the same property means a link that never quite goes
+    // silent could keep this loop, and the HTTP request, running forever.
+    // Cap total elapsed time generously rather than removing the per-byte
+    // "still receiving" check -- ~18KB at even the slower 115200 baud is
+    // under 2s, and this needs margin above that to also cover a large
+    // `repeat` count's multiple exchanges, not just a single json dump.
+    const unsigned long replyTimeoutMs = 10000;
+    unsigned long replyStart = millis();
     do {
       memset(buffer,0,sizeof(buffer));
       len = Serial.readBytes(buffer, sizeof(buffer) - 1);
@@ -415,7 +499,7 @@ static void handleCommand() {
         Serial.print("!");
         Serial.readBytes(buffer, 1); //consume "!"
       }
-    } while (len > 0);
+    } while (len > 0 && millis() - replyStart < replyTimeoutMs);
   }
 
   server.sendHeader("Access-Control-Allow-Origin","*");
@@ -447,11 +531,24 @@ static void handleCommand() {
 
   if (replyBuf)
   {
-    // Batched (rather than one sendContent() per small Serial-sized chunk) purely
-    // to avoid one TCP packet per tiny chunk (setup() enables setNoDelay(), so
-    // every sendContent() call goes out as its own immediate packet) -- all
-    // reading is done by this point, so these calls can take however long they
-    // take without risking any more Serial data loss.
+    // Tried collapsing this to a single sendContent(replyBuf) call, on the
+    // theory (from the ERR_CONTENT_LENGTH_MISMATCH investigation above) that
+    // a single big write behaves identically to several smaller ones at the
+    // socket level. Confirmed on real hardware that it doesn't hold for a
+    // reply this size: caused ERR_INCOMPLETE_CHUNKED_ENCODING and empty
+    // replies. Back to batching -- whatever the actual constraint is (likely
+    // something time/watchdog-related over the many seconds a ~18KB chunked
+    // write can take as one uninterrupted call), splitting into bounded
+    // pieces avoids it in practice even without fully explaining it.
+    //
+    // Note this batch size isn't a heap-footprint knob -- sendContent(char*)
+    // is a zero-copy write regardless of string length, so it doesn't scale
+    // the 20KB replyBuf allocation above either way. What it actually bounds
+    // is how long any single uninterrupted write holds the connection (and
+    // whatever heap/watchdog pressure that exposure window causes) before
+    // control returns through sendContent(). 1024 is the value with a long
+    // track record of working fine on real hardware; the failure above was
+    // with no batching at all (one ~18KB write), not with 1024-byte batching.
     const size_t sendBatchSize = 1024;
     for (size_t offset = 0; offset < replyLen; offset += sendBatchSize)
     {
@@ -766,6 +863,9 @@ void setup(void){
   });
   server.on("/swd/zero", []() {
 
+    // See handleFileRead() for why this can't live in setup() instead.
+    server.client().setNoDelay(1);
+
     char output[128];
 
     if (swd.begin()) {
@@ -837,6 +937,9 @@ void setup(void){
   });
   server.on("/swd/hex", []() {
 
+    // See handleFileRead() for why this can't live in setup() instead.
+    server.client().setNoDelay(1);
+
     if (swd.begin()) {
 
       if (server.hasArg("bootloader")) {
@@ -855,13 +958,27 @@ void setup(void){
 
       uint32_t addrCount = 256;
       uint32_t addrNext = addr;
+      // Declared once and reused (via clear()) rather than fresh per iteration --
+      // a full flash dump runs this ~120 times, and String::clear() only resets
+      // the length, not the underlying buffer/capacity, so this settles into one
+      // allocation instead of ~120 malloc/free cycles of a multi-KB buffer.
+      //
+      // Also passes `data` straight to sendContent() (StreamString is-a String)
+      // instead of the original data.readString() -- Stream::readString() reads
+      // one byte at a time and, since StreamString's default peekPointer treats
+      // reads as consuming, each byte read also does string->remove(0, 1), an
+      // O(n) front-erase. That made the old per-iteration copy O(n^2) in the
+      // buffer size for no reason, on top of allocating yet another String.
+      StreamString data;
       do {
 
         //Serial.printf("------ %08x ------\n", addrNext);
 
-        StreamString data;
+        data.clear();
         swd.hexDump(addrNext, addrCount, data);
-        server.sendContent(data.readString());
+        // StreamString inherits both String and Stream, so plain sendContent(data)
+        // is an ambiguous overload -- disambiguate to the String& one explicitly.
+        server.sendContent(static_cast<String&>(data));
 
         addrNext += (addrCount * 4); //step = count * 4 bytes in int32 word
       } while (addrNext <= addrEnd);
@@ -873,6 +990,9 @@ void setup(void){
     }
   });
   server.on("/swd/bin", []() {
+
+    // See handleFileRead() for why this can't live in setup() instead.
+    server.client().setNoDelay(1);
 
     if (swd.begin()) {
 
@@ -929,6 +1049,9 @@ void setup(void){
     }
   });
   server.on("/swd/mem/flash", []() {
+
+    // See handleFileRead() for why this can't live in setup() instead.
+    server.client().setNoDelay(1);
 
     char output[128];
 
@@ -1035,7 +1158,6 @@ void setup(void){
   });
 
   server.begin();
-  server.client().setNoDelay(1);
 
   MDNS.addService("http", "tcp", 80);
 }
