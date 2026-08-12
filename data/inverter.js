@@ -433,9 +433,9 @@ var inverter = {
 		if (index < keys.length)
 		{
 			var key = keys[index];
-			modal.appendToModal('large', "Setting " + key + " to " + params[key] + "<br>");
+			modal.appendToModal('large', "Setting " + modal.escapeHtml(key) + " to " + modal.escapeHtml(params[key]) + "<br>");
 			inverter.sendCmd("set " + key + " " + params[key], function(reply) {
-				modal.appendToModal('large', reply + "<br>");
+				modal.appendToModal('large', modal.escapeHtml(reply) + "<br>");
 				// auto-scroll text in modal as it is added
 				modal.largeModalScrollToBottom();
 				inverter.setParam(params, index + 1);
@@ -457,8 +457,12 @@ var inverter = {
 		inverter.sendCmd(cmd);
 	},
 
-    /** @brief get a list of files in the spiffs filesystem on the esp8266 */
-	getFiles: function(replyFunc)
+    /** @brief get a list of files in the spiffs filesystem on the esp8266.
+	 * errorFunc is optional -- defaults to the alert() every existing caller already
+	 * expects, but callers for whom this list is just an optional check (not the
+	 * point of the request) can pass their own to fail open instead of leaving
+	 * whatever they were gating on this stuck with no way to proceed. */
+	getFiles: function(replyFunc, errorFunc)
 	{
 		var filesRequest = new XMLHttpRequest();
 		filesRequest.onload = function()
@@ -466,7 +470,7 @@ var inverter = {
 			var filesJson = JSON.parse(this.responseText);
 			replyFunc(filesJson);
 		}
-		filesRequest.onerror = function()
+		filesRequest.onerror = errorFunc || function()
 		{
 			alert("error");
 		}

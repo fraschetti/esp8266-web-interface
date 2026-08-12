@@ -73,6 +73,21 @@ var modal = {
 		}
 	},
 
+	/** @brief Escape a string for safe insertion into an HTML string being built for
+	 * appendToModal()/innerHTML -- anything that isn't a fixed, hardcoded literal
+	 * (a filename, a parameter name/value, user-typed input, a reply echoed back
+	 * from the inverter, a WiFi SSID, etc.) needs this first, since appendToModal()
+	 * treats its whole argument as markup, not text. */
+	escapeHtml: function(str)
+	{
+		return String(str)
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			.replace(/"/g, "&quot;")
+			.replace(/'/g, "&#39;");
+	},
+
 	/** @brief Append content to large modal
 	 * @param modal - name of the modal. Valid values : large, small
 	 * @appendText - string to append to the body of the modal. Note, can be html. */

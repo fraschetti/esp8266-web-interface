@@ -18,15 +18,15 @@
  *
  */
 
-// Read the cache-busting version off ui.js's own <script> tag (it's always loaded
-// as a plain synchronous script, so document.currentScript is reliable here) and
-// reuse it for chart.min.js, which is loaded dynamically rather than via a static
-// <script> tag in index.html and so can't carry its own baked-in query string.
-var CACHE_VERSION = (function() {
-	if (typeof document === 'undefined' || !document.currentScript) return '';
-	var match = document.currentScript.src.match(/[?&]v=([^&]+)/);
-	return match ? match[1] : '';
-})();
+// CACHE_VERSION is already a global by the time this runs -- assetloader.js
+// (loaded first, see index.html) declares it at top level before resolving
+// every data-src/data-href element, ui.js's own tag included. loadScriptOnce()
+// below reuses it to cache-bust chart.min.js, which is loaded dynamically
+// rather than via a static <script> tag and so can't carry its own baked-in
+// query string. This used to read it back off ui.js's own <script src>
+// (via document.currentScript) instead of relying on a global -- redundant
+// now that assetloader.js already establishes one before any of these
+// scripts run.
 
 var ui = {
 
@@ -1309,17 +1309,71 @@ var ui = {
 	},
 
 
-	/** @brief uploads file to web server, if bin-file uploaded, starts a firmware upgrade */
-	uploadFile: function()
+	/** @brief uploads file to web server, if bin-file uploaded, starts a firmware upgrade.
+	 * Takes the actual <input type=file> element that fired this (pass `this` from its
+	 * onchange) rather than looking one up by a fixed id -- there are two upload forms
+	 * with otherwise-identical structure (Update tab, Files tab), and deriving the form
+	 * via inputEl.form works correctly for either one without needing to know which.
+	 * If a compressed .gz sibling of this file already exists, that always wins over
+	 * a plain upload (see handleFileRead()'s .gz-preferring lookup) -- confirms with
+	 * the user first, since silently uploading the plain file would otherwise look
+	 * like it had no effect at all, with no indication why. */
+	uploadFile: function(inputEl)
+	{
+		var file = inputEl.files[0].name;
+
+		if (!file.endsWith(".gz")) {
+			inverter.getFiles(function(files) {
+				var hasStaleGz = files.some(function(f) { return f['name'] === file + '.gz'; });
+				if (hasStaleGz)
+					ui.showStaleGzUploadConfirmationModal(file, inputEl.id);
+				else
+					ui.uploadFileConfirmed(inputEl.id);
+			}, function() {
+				// This check is a courtesy, not the point of the request -- if it
+				// can't even be performed, that's not a reason to block the actual
+				// upload the user asked for. Fail open rather than leaving them
+				// stuck with no path forward and a generic, unrelated-looking
+				// "error" alert.
+				ui.uploadFileConfirmed(inputEl.id);
+			});
+		} else {
+			ui.uploadFileConfirmed(inputEl.id);
+		}
+	},
+
+	// inputId rather than the element itself, since this has to survive being embedded
+	// in an onclick="" string on the confirmation button below -- ids round-trip through
+	// HTML text fine, element references don't.
+	showStaleGzUploadConfirmationModal: function(filename, inputId)
+	{
+		modal.emptyModal('small');
+		// filename is display text here (safe with escapeHtml()); inputId is not
+		// user data at all -- it's always literally "updatefile" or "updatefile2"
+		// (see the two <input> tags in index.html), never derived from anything
+		// a user typed or picked, so embedding it directly in the onclick="" below
+		// carries none of the injection risk that doing the same with `filename`
+		// or any other actually-untrusted value would (see showDeleteFileConfirmationModal
+		// for why escapeHtml() alone wouldn't be enough if it were).
+		var msg = "<p>A compressed '" + modal.escapeHtml(filename) + ".gz' already exists and will keep being served instead of this upload unless it's removed.</p>";
+		msg += "<p>Uploading will remove it -- this file will be served uncompressed until a new .gz is provided.</p>";
+		msg += "<div style=\"display:flex\">";
+		msg += "<button onclick=\"ui.uploadFileConfirmed('" + inputId + "');\"><img class=\"buttonimg\" src=\"/icon-check-circle.png\">Upload anyway</button>";
+		msg += "<button onclick=\"modal.hideModal('small');\"><img class=\"buttonimg\" src=\"/icon-x-square.png\">Cancel</button>";
+		msg += "</div>";
+		modal.appendToModal('small', msg);
+		modal.showModal('small');
+	},
+
+	uploadFileConfirmed: function(inputId)
 	{
 		var xmlhttp = new XMLHttpRequest();
-		var form = document.getElementById('uploadform');
+		var form = document.getElementById(inputId).form;
 
 		if (form.getFormData)
 			var fd = form.getFormData();
 		else
 			var fd = new FormData(form);
-		var file = document.getElementById('updatefile').files[0].name;
 
 		xmlhttp.onload = function()
 		{
@@ -1656,11 +1710,11 @@ var ui = {
 		}
 		modal.emptyModal('small');
 		modal.showModal('small');
-		modal.appendToModal('small', 'Setting ' + nextWrite.param + ' to ' + displayValue + "<br>");
+		modal.appendToModal('small', 'Setting ' + modal.escapeHtml(nextWrite.param) + ' to ' + modal.escapeHtml(displayValue) + "<br>");
 		var command = 'set ' + nextWrite.param + ' ' + nextWrite.value;
 		inverter.sendCmd(command, function(reply)
 		{
-			modal.appendToModal('small', reply);
+			modal.appendToModal('small', modal.escapeHtml(reply));
 			if (ui.isCommandSuccessful(reply)) {
 				ui.applyConfirmedParameterValue(nextWrite.param, nextWrite.value);
 			} else {
@@ -1698,7 +1752,7 @@ var ui = {
 				modal.emptyModal('small');
 				var msg = "<p style=\"padding:20px;text-align:center;\">Save failed</p>";
 				modal.appendToModal('small', msg);
-				modal.appendToModal('small', '<p>' + reply + '</p>');
+				modal.appendToModal('small', '<p>' + modal.escapeHtml(reply) + '</p>');
 			}
 		});
     	await sleep(2000);
@@ -1871,7 +1925,7 @@ var ui = {
 		var subscriptionToken = document.getElementById('subscription-token').value;
 
 		modal.emptyModal('large');
-		modal.appendToModal('large', "<p>Applying parameter set " + subscriptionToken);
+		modal.appendToModal('large', "<p>Applying parameter set " + modal.escapeHtml(subscriptionToken));
 
 		// Fetch the parameter set from the Parameter Database
 		ui.parameterDatabaseFetchParameterSet(subscriptionToken,
@@ -2204,21 +2258,56 @@ var ui = {
 			});
 			for ( var i = 0; i < files.length; i++ )
 			{
+				// SPIFFS/LittleFS don't disallow much in a filename (quotes,
+				// angle brackets, etc. are all fair game) -- built via DOM APIs
+				// (.textContent, .href, addEventListener) rather than innerHTML
+				// string concatenation, since a crafted filename landing as raw
+				// HTML text, inside a hand-built attribute, or inside an inline
+				// onclick="" string is a real injection risk here, not
+				// hypothetical. `let` (not `var`) so each row's delete button
+				// closes over its own file's name, not whatever name the loop
+				// last left behind.
+				let name = files[i]['name'];
 				var tr = filesTable.insertRow(-1);
 				// Arbitrary files uploaded/edited through this tab have no version
 				// tracking of their own (unlike the app's static assets), so viewing
 				// or downloading one always busts the cache with the current time
 				// rather than risk the browser serving a stale copy.
 				var cacheBuster = Date.now();
+
 				// filename name
 				var fileNameCell = tr.insertCell(-1);
-				fileNameCell.innerHTML = "<a href=\"/" + files[i]['name'] + "?t=" + cacheBuster + "\">" + files[i]['name'] + "</a>";
+				var fileLink = document.createElement('a');
+				fileLink.href = "/" + name + "?t=" + cacheBuster;
+				fileLink.textContent = name;
+				fileNameCell.appendChild(fileLink);
+
 				// download button
 				var downloadFileCell = tr.insertCell(-1);
-				downloadFileCell.innerHTML = "<a href=\"/" + files[i]['name'] + "?download&t=" + cacheBuster + "\" download=\"" + files[i]['name'] + "\"><button><img class=\"buttonimg\" src=\"/icon-download.png\">Download File</button></a>";
+				var downloadLink = document.createElement('a');
+				downloadLink.href = "/" + name + "?download&t=" + cacheBuster;
+				downloadLink.download = name;
+				var downloadButton = document.createElement('button');
+				var downloadImg = document.createElement('img');
+				downloadImg.className = 'buttonimg';
+				downloadImg.src = '/icon-download.png';
+				downloadButton.appendChild(downloadImg);
+				downloadButton.appendChild(document.createTextNode('Download File'));
+				downloadLink.appendChild(downloadButton);
+				downloadFileCell.appendChild(downloadLink);
+
 				// delete button
 				var deleteFileCell = tr.insertCell(-1);
-				deleteFileCell.innerHTML = "<button onclick=\"ui.showDeleteFileConfirmationModal('" + files[i]['name'] + "');\"><img class=\"buttonimg\" src=\"/icon-trash.png\">Delete File</button>";
+				var deleteButton = document.createElement('button');
+				var deleteImg = document.createElement('img');
+				deleteImg.className = 'buttonimg';
+				deleteImg.src = '/icon-trash.png';
+				deleteButton.appendChild(deleteImg);
+				deleteButton.appendChild(document.createTextNode('Delete File'));
+				deleteButton.addEventListener('click', function() {
+					ui.showDeleteFileConfirmationModal(name);
+				});
+				deleteFileCell.appendChild(deleteButton);
 			}
 		});
 	},
@@ -2226,12 +2315,24 @@ var ui = {
 	showDeleteFileConfirmationModal: function(filename)
 	{
 		modal.emptyModal('small');
-		var msg = "<p>Are you sure you want to delete file '" + filename + "'?</p>";
+		var msg = "<p>Are you sure you want to delete file '" + modal.escapeHtml(filename) + "'?</p>";
 		msg += "<div style=\"display:flex\">";
-		msg += "<button onclick=\"ui.deleteFile('/" + filename + "');\"><img class=\"buttonimg\" src=\"/icon-trash.png\">Delete file</button>";
+		msg += "<button id=\"confirm-delete-file-btn\"><img class=\"buttonimg\" src=\"/icon-trash.png\">Delete file</button>";
 		msg += "<button onclick=\"modal.hideModal('small');\"><img class=\"buttonimg\" src=\"/icon-x-square.png\">Cancel</button>";
 		msg += "</div>";
 		modal.appendToModal('small', msg);
+		// addEventListener with `filename` captured by closure, rather than
+		// embedding it in an inline onclick="" string -- a filename can contain
+		// a ' character, which would break out of the JS string literal inside
+		// that attribute. HTML-entity-escaping alone doesn't prevent this:
+		// entities decode back to their literal characters before the browser
+		// compiles the attribute as JS, so an escaped quote is no safer there
+		// than an unescaped one -- the fix is avoiding string-built onclick with
+		// untrusted data entirely, not escaping it (unlike the <p> message
+		// above, which is plain text content and escapeHtml() *does* cover).
+		document.getElementById('confirm-delete-file-btn').addEventListener('click', function() {
+			ui.deleteFile('/' + filename);
+		});
 		modal.showModal('small');
 	},
 
