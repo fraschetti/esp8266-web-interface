@@ -40,25 +40,30 @@ var plot = {
     /** @brief generates chart at bottom of page */
     generateChart: function()
     {
-        plot.chart = new Chart("canvas", {
+        // Chart.js v3+ dropped the bare-id-string form of the first constructor
+        // argument (a string is now treated as a CSS selector, not an element
+        // id) -- pass the canvas element itself so this doesn't depend on that.
+        plot.chart = new Chart(document.getElementById("canvas"), {
             type: "line",
             options: {
                 animation: {
                     duration: 0
                 },
+                // v3+ replaced the xAxes/yAxes arrays with scales keyed by
+                // axis id, and gridLines -> grid -- see startPlot()'s
+                // yAxisID references, which still target these same ids.
                 scales: {
-                    yAxes: [{
+                    left: {
                         type: "linear",
                         display: true,
-                        position: "left",
-                        id: "left"
-                    }, {
+                        position: "left"
+                    },
+                    right: {
                         type: "linear",
                         display: true,
                         position: "right",
-                        id: "right",
-                        gridLines: { drawOnChartArea: false }
-                    }]
+                        grid: { drawOnChartArea: false }
+                    }
                 }
             } });
     },
@@ -73,7 +78,7 @@ var plot = {
         plot.items = ui.getPlotItems();
         var colours = [ 'rgb(255, 99, 132)', 'rgb(54, 162, 235)', 'rgb(255, 159, 64)', 'rgb(153, 102, 255)', 'rgb(255, 205, 86)', 'rgb(75, 192, 192)' ];
 
-        plot.chart.config.data.datasets = new Array();
+        plot.chart.data.datasets = new Array();
 
         for (var signalIdx = 0; signalIdx < plot.items.names.length; signalIdx++)
         {
@@ -86,7 +91,7 @@ var plot = {
                     pointRadius: 0,
                     yAxisID: plot.items.axes[signalIdx]
                 };
-            plot.chart.config.data.datasets.push(newDataset);
+            plot.chart.data.datasets.push(newDataset);
         }
 
         ui.pauseAutoReload();
@@ -153,16 +158,16 @@ var plot = {
         {
             for (var i = 0; i < burstLength; i++)
             {
-                plot.chart.config.data.labels.push(plot.time);
+                plot.chart.data.labels.push(plot.time);
                 plot.time++;
             }
-            plot.chart.config.data.labels.splice(0, Math.max(plot.chart.config.data.labels.length - maxValues, 0));
+            plot.chart.data.labels.splice(0, Math.max(plot.chart.data.labels.length - maxValues, 0));
 
             for (var name in values)
             {
                 if (name == 'uptime' && uptimeIsExtra) continue;
 
-                var data = plot.chart.config.data.datasets.find(function(element) { return element.label == name }).data;
+                var data = plot.chart.data.datasets.find(function(element) { return element.label == name }).data;
 
                 for (var i = 0; i < values[name].length; i++)
                 {

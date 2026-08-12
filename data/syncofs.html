@@ -68,6 +68,10 @@
             datasets: [chart_speed_datasets]
         };
 
+        // Chart.js v3+ replaced the xAxes/yAxes arrays with scales keyed by
+        // axis id (custom ids need an explicit axis:'x'/'y' since it can no
+        // longer be inferred from an 'x'/'y' key name), gridLines -> grid,
+        // scaleLabel -> title, and tooltips -> plugins.tooltip.
         options = {
             responsive: true,
             //maintainAspectRatio: true,
@@ -76,82 +80,93 @@
                     radius: 0
                 }
             },
-            tooltips: {
-                enabled: false,
+            plugins: {
+                tooltip: {
+                    enabled: false
+                },
+                // chartjs-plugin-annotation v1+ keys annotations by id (an
+                // object, not an array) under plugins.annotation.annotations,
+                // and positions a vertical line via xMin/xMax rather than a
+                // mode/value pair.
+                annotation: {
+                    annotations: {
+                        syncofsLine: {
+                            type: 'line',
+                            xScaleID: 'x-axis-0',
+                            xMin: knobValue_syncofs,
+                            xMax: knobValue_syncofs,
+                            borderColor: 'rgb(0, 0, 0)',
+                            borderWidth: 2,
+                            label: {
+                                content: "syncofs=" + knobValue_syncofs,
+                                display: true,
+                                position: 'start'
+                            }
+                        }
+                    }
+                }
             },
             scales: {
-                xAxes: [{
-                    id: 'x-axis-0',
+                'x-axis-0': {
+                    axis: 'x',
                     position: 'bottom',
-                    scaleLabel: {
+                    title: {
                         display: true,
-                        fontColor: ctxFontColor,
-                        fontSize: ctxFont,
-                        labelString: 'syncofs'
+                        color: ctxFontColor,
+                        font: { size: ctxFont },
+                        text: 'syncofs'
                     },
                     ticks: {
-                        fontColor: ctxFontColor,
-                        fontSize: ctxFont
+                        color: ctxFontColor,
+                        font: { size: ctxFont }
                     },
-                    gridLines: {
+                    grid: {
                         color: ctxFontColor
                     }
-                }],
-                yAxes: [{
-                    id: 'y-axis-0',
+                },
+                'y-axis-0': {
+                    axis: 'y',
                     position: 'right',
                     ticks: {
                         display: false,
                         suggestedMin: 0,
                         suggestedMax: 100
                     },
-                    gridLines: {
+                    grid: {
                         drawOnChartArea: false,
                     }
-                },{
-                    id: 'y-axis-1',
+                },
+                'y-axis-1': {
+                    axis: 'y',
                     position: 'left',
-                    scaleLabel: {
+                    title: {
                         display: true,
-                        labelString: 'manualid (Amps)',
-                        fontColor: ctxFontColor,
-                        fontSize: ctxFont
+                        text: 'manualid (Amps)',
+                        color: ctxFontColor,
+                        font: { size: ctxFont }
                     },
                     ticks: {
                         reverse: true,
                         display: true,
-                        fontColor: ctxFontColor,
-                        fontSize: ctxFont,
+                        color: ctxFontColor,
+                        font: { size: ctxFont },
                         suggestedMin: 0,
                         suggestedMax: 100
                     },
-                    gridLines: {
+                    grid: {
                         drawOnChartArea: false,
                         color: ctxFontColor
                     }
-                }]
-            },
-            annotation: {
-                annotations: [{
-                    type: 'line',
-                    id: 'a-line-0',
-                    mode: 'vertical',
-                    scaleID: 'x-axis-0',
-                    value: knobValue_syncofs,
-                    borderColor: 'rgb(0, 0, 0)',
-                    borderWidth: 2,
-                    label: {
-                      content: "syncofs=" + knobValue_syncofs,
-                      enabled: true,
-                      position: 'left'
-                    }
-                }]
+                }
             }
         };
 
         loader.hide();
-        
-        var chart = new Chart(canvas, {
+
+        // canvas is a jQuery-wrapped element -- Chart.js v3+ no longer
+        // duck-types jQuery objects for the constructor's first argument,
+        // so unwrap it to the raw <canvas> element.
+        var chart = new Chart(canvas[0], {
             type: 'line',
             data: data,
             options: options
@@ -169,8 +184,10 @@
                     knobValue_syncofs = value;
 
                     inverter.sendCmd('set syncofs ' + value, function () {
-                        chart.annotation.elements['a-line-0'].options.value = knobValue_syncofs;
-                        chart.annotation.elements['a-line-0'].options.label.content = 'syncofs=' + knobValue_syncofs;
+                        var lineAnn = chart.options.plugins.annotation.annotations.syncofsLine;
+                        lineAnn.xMin = knobValue_syncofs;
+                        lineAnn.xMax = knobValue_syncofs;
+                        lineAnn.label.content = 'syncofs=' + knobValue_syncofs;
                         chart.update();
                     });
                 } else {
