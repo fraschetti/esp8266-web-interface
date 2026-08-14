@@ -268,7 +268,6 @@ var inverter = {
 
 					if (name == "version")
 					{
-						inverter.firmwareVersion = parseFloat(param.value);
 						// stm32-sine/FOC's version string is the one place this firmware
 						// family self-identifies -- its VERSTR macro always ends in
 						// "-sine" or "-foc" (see stm32-sine's include/param_prj.h).
@@ -277,6 +276,19 @@ var inverter = {
 						// (if one-directional) signal that this isn't stm32-sine.
 						var versionString = param.enums ? param.enums[param.value] : null;
 						inverter.isSineFirmwareFamily = !!(versionString && /-(sine|foc)$/.test(versionString));
+
+						// "version" is enum-encoded on current firmware (e.g. "4=5.41R-sine")
+						// -- param.value on the wire is the raw enum key (a small index like
+						// 4), not the semantic version number, since PrintParamsJson()
+						// (libopeninv/terminalcommands.cpp) always prints the raw stored
+						// value regardless of enum-ness. Using param.value directly here
+						// would read that index as if it were the version, silently forcing
+						// any device on a low enum index onto the slow "get" fallback below
+						// regardless of its real firmware version. Resolve through the enum
+						// label first -- parseFloat("5.41R-sine") stops at the first
+						// non-numeric char and yields 5.41 -- falling back to the raw value only
+						// for firmware that reports a plain, non-enum-encoded version.
+						inverter.firmwareVersion = parseFloat(versionString !== null ? versionString : param.value);
 					}
 				}
 				succeeded = true;
