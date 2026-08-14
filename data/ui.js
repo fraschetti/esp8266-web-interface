@@ -68,7 +68,7 @@ var ui = {
 	wifiTabInitialized: false,
 	instrumentsTabInitialized: false,
 	activeTabName: 'dashboard',
-	favoriteSpotValuesCookieName: 'esp8266-favorites',
+	favoriteSpotValuesStorageKey: 'esp8266-favorites',
 	favoritesLiveActive: false,
 	favoritesLiveMaxCount: 9,
 	// Matches the navbar's actual starting width (180px, see #navbar in style.css)
@@ -198,13 +198,25 @@ var ui = {
 	getFavoriteSpotValues: function()
 	{
 		var favorites = [];
-		var cookie = document.cookie.split(';').map(function(item) { return item.trim(); }).find(function(item) {
-			return item.indexOf(ui.favoriteSpotValuesCookieName + '=') === 0;
-		});
-		if (!cookie) return favorites;
+		var raw = localStorage.getItem(ui.favoriteSpotValuesStorageKey);
+
+		// One-time migration from the old cookie-based storage -- that
+		// cookie was sent on every single request to the device (every
+		// static asset fetch included) despite the firmware never reading
+		// it, so this moved to localStorage instead. Falls back to the
+		// cookie only when localStorage has nothing yet, so an existing
+		// user's saved favorites aren't silently lost; the cookie itself
+		// gets cleared the next time saveFavoriteSpotValues() runs.
+		if (raw === null) {
+			var cookie = document.cookie.split(';').map(function(item) { return item.trim(); }).find(function(item) {
+				return item.indexOf(ui.favoriteSpotValuesStorageKey + '=') === 0;
+			});
+			raw = cookie ? decodeURIComponent(cookie.substring(ui.favoriteSpotValuesStorageKey.length + 1)) : null;
+		}
+		if (raw === null) return favorites;
 
 		try {
-			favorites = JSON.parse(decodeURIComponent(cookie.substring(ui.favoriteSpotValuesCookieName.length + 1)));
+			favorites = JSON.parse(raw);
 			if (!Array.isArray(favorites)) favorites = [];
 		} catch (e) {
 			favorites = [];
@@ -230,8 +242,11 @@ var ui = {
 			}
 		}
 
-		var expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
-		document.cookie = ui.favoriteSpotValuesCookieName + '=' + encodeURIComponent(JSON.stringify(normalized)) + '; expires=' + expires + '; path=/';
+		localStorage.setItem(ui.favoriteSpotValuesStorageKey, JSON.stringify(normalized));
+		// Clears any leftover cookie from before this moved to localStorage
+		// -- a past expiry date deletes a cookie per spec. Harmless no-op if
+		// one was never set.
+		document.cookie = ui.favoriteSpotValuesStorageKey + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
 	},
 
 	isFavoriteSpotValue: function(name)
