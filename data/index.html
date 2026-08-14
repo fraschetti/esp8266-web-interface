@@ -22,6 +22,32 @@
 -->
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
 <title>Huebner Inverter Management Console</title>
+<!-- Covers the raw/unstyled page (data-src attributes still unresolved,
+     style.css not yet loaded) until assetloader.js finishes resolving every
+     data-src/data-href element and kicks off their real fetches -- see that
+     file's own closing block for where this gets removed. Deliberately
+     inline, not in style.css: it has to render correctly before any
+     external stylesheet has loaded, since that's exactly the gap it's
+     covering. -->
+<style>
+#boot-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: #f4f4f4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    font-family: sans-serif;
+    color: #555;
+}
+#boot-overlay img {
+    width: 32px;
+    height: 32px;
+}
+</style>
 <!-- Resolves every data-src/data-href element below to its real, cache-busted
      URL -- see assetloader.js. `defer` starts the fetch immediately without
      blocking parsing, but delays execution until the full DOM (every
@@ -54,6 +80,15 @@
 </head>
 
 <body onload="ui.onLoad()">
+
+	<!-- Removed by assetloader.js once it's done resolving data-src/data-href
+	     -- see this element's own styling in <head> and that file's comment
+	     for why. Plain <img src>, not data-src -- it has to work before
+	     assetloader.js has run at all. -->
+	<div id="boot-overlay">
+		<img src="ajax-loader.gif" alt="">
+		<span>Loading&hellip;</span>
+	</div>
 
 	<div id="content">
 
