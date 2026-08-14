@@ -66,6 +66,7 @@ var ui = {
 	canMappingTabInitialized: false,
 	filesTabInitialized: false,
 	wifiTabInitialized: false,
+	instrumentsTabInitialized: false,
 	activeTabName: 'dashboard',
 	favoriteSpotValuesCookieName: 'esp8266-favorites',
 	favoritesLiveActive: false,
@@ -165,6 +166,32 @@ var ui = {
 			setTimeout(function() {
 				wifi.populateWiFiTab();
 			}, 0);
+		}
+
+		if (pageName == "instruments" && !ui.instrumentsTabInitialized) {
+			ui.instrumentsTabInitialized = true;
+			// GridStack's CSS isn't part of the data-href/assetloader system
+			// (which only resolves at initial page load) -- inject it by hand,
+			// still cache-busted with the same ?v=CACHE_VERSION loadScriptOnce()
+			// uses below, so a future re-vendor of GridStack can't leave a
+			// stale cached copy of just this file behind.
+			var gridCss = document.createElement('link');
+			gridCss.rel = 'stylesheet';
+			gridCss.href = 'gridstack.min.css' + (CACHE_VERSION ? ('?v=' + CACHE_VERSION) : '');
+			document.head.appendChild(gridCss);
+			// Gauge renderer needs RadialGauge (gauge.min.js). Both load in
+			// parallel; the grid only builds once both are ready. Note: the
+			// local filename "gridstack.min.js" holds GridStack's
+			// dist/gridstack-all.js, not dist/gridstack.min.js -- the latter is
+			// a bare ES module in GridStack 13.x and throws when loaded via a
+			// plain <script> tag. gridstack-all.js is the UMD bundle that
+			// actually sets a global GridStack.
+			var gridStackReady = false, gaugeLibReady = false;
+			var startWhenReady = function() {
+				if (gridStackReady && gaugeLibReady) instruments.init();
+			};
+			ui.loadScriptOnce('gridstack.min.js', function() { gridStackReady = true; startWhenReady(); });
+			ui.loadScriptOnce('gauge.min.js', function() { gaugeLibReady = true; startWhenReady(); });
 		}
 	},
 
@@ -392,6 +419,18 @@ var ui = {
 		if (previousTabName === 'spotvalues' && pageName !== 'spotvalues' && ui.favoritesLiveActive) {
 			ui.toggleFavoritesLive(false);
 		}
+		// Instruments runs its own fast-poll subscriptions (see datastore.js)
+		// independently of plot/favorites-live -- pause them the same way when
+		// the tab isn't visible, and resume on return. instruments.initialized
+		// guards both: false until the tab has been opened at least once (its
+		// GridStack instance/widgets don't exist yet, so there's nothing to
+		// pause or resume).
+		if (previousTabName === 'instruments' && pageName !== 'instruments' && instruments.initialized) {
+			instruments.pause();
+		}
+		if (pageName === 'instruments' && previousTabName !== 'instruments' && instruments.initialized) {
+			instruments.resume();
+		}
 
 		tabdiv = document.getElementsByClassName("tabdiv");
 		for (i = 0; i < tabdiv.length; i++) {
@@ -489,9 +528,24 @@ var ui = {
 				}
 			}
 
-			var initialTab = window.location.hash ? window.location.hash.substring(1) : 'dashboard';
+			// #instruments/LayoutName deep-links to a specific Instruments
+			// layout -- split off before the tab-name lookup below so the
+			// existing exact-match logic (against tabElementByName, built
+			// from the actual tablink markup) still works unchanged. Only
+			// instruments.js currently knows what to do with a second
+			// segment; every other tab just ignores hashParts[1] entirely.
+			var hashParts = window.location.hash ? window.location.hash.substring(1).split('/') : [];
+			var initialTab = hashParts[0] || 'dashboard';
 			if (!(initialTab in tabElementByName)) {
 				initialTab = 'dashboard';
+				hashParts = [];
+			}
+			if (initialTab === 'instruments' && hashParts[1]) {
+				// Consumed by instruments.init() once it actually has layouts
+				// loaded to match against -- that's asynchronous (lazy-loads
+				// GridStack/canvas-gauges first), so there's nothing to apply
+				// this to yet at this point in onLoad().
+				instruments.pendingDeepLinkLayout = decodeURIComponent(hashParts[1]);
 			}
 
 			ui.openPage(initialTab, tabElementByName[initialTab], 'white');
@@ -522,6 +576,12 @@ var ui = {
 			if (ui.activeTabName === 'dashboard') {
 				ui.refreshMessagesBox();
 			}
+			// paramsCache is already updated by this point (inverter.getParamList's
+			// callback ran above, inside updateTables) -- this is the shared 2s
+			// poll's completion point regardless of which tab is active, so it's
+			// the right place for datastore's non-fast Instruments subscribers to
+			// get pushed a fresh value from.
+			if (typeof datastore !== 'undefined') datastore.onSlowPollTick();
 			ui.refreshInFlight = false;
 			if (ui.autoRefreshEnabled && !ui.editMode)
 			{

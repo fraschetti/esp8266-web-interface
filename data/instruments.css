@@ -1,0 +1,525 @@
+/*
+ * This file is part of the esp8266 web interface
+ *
+ * Copyright (C) 2018 Johannes Huebner <dev@johanneshuebner.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+/* Instruments deliberately carries its own dark "instrument cluster" visual
+ * identity, distinct from the rest of the app's plain style.css look -- a
+ * user-confirmed choice, not an oversight (may expand app-wide later).
+ * Unlike the evaluation demo pages this is based on, this does NOT pull
+ * Google Fonts (or any other external resource) at runtime -- every other
+ * third-party asset in this app is deliberately vendored/self-hosted so the
+ * UI works with no internet access beyond the device's own LAN, and an
+ * @import here would be the first exception to that. The look is
+ * approximated with system fonts, letter-spacing and uppercase text instead. */
+
+/* Single source of truth for the dark "instrument cluster" palette --
+ * :root (not scoped to #instruments) because it also needs to reach the
+ * shared #large-modal-overlay/container (see .instrument-modal-theme
+ * below), which lives outside #instruments in the DOM. Every color in this
+ * file, and every canvas-gauges color config in instruments-renderers.js
+ * (which can't reference CSS at all -- it draws to a <canvas>, not styled
+ * DOM), reads from these instead of repeating hex literals -- see
+ * instruments.getThemeColor() for how the JS side reads them. */
+:root {
+    --instrument-bg-start: #0b121a;
+    --instrument-bg-end: #0e1620;
+    --instrument-bg-deepest: #05080c;
+    --instrument-border: #1b2530;
+    --instrument-border-subtle: #2a3d43;
+    --instrument-text: #c9fff0;
+    --instrument-accent: #00e5ff;
+    --instrument-accent-secondary: #5fb8ab;
+    --instrument-danger: #ff3b3b;
+    --instrument-warning: #ffb400;
+    --instrument-muted: #4a6470;
+    /* Status-LED color set (def.params.color -- see the status renderer)
+       and the Centered-Bar's negative/positive fill -- kept separate from
+       danger/warning above even though red/amber are shared, since these
+       four names are what a telltale's own color choice actually maps to. */
+    --instrument-blue: #2a8bff;
+    --instrument-green: #1fbf75;
+}
+
+#instruments.tabdiv {
+    background: radial-gradient(ellipse at 50% -20%, #0e1c26 0%, var(--instrument-bg-deepest) 65%);
+    border-radius: 10px;
+    padding: 10px;
+}
+
+#instruments .main-left h2 {
+    color: var(--instrument-muted);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    font-size: 14px;
+}
+
+.grid-stack {
+    background: transparent;
+}
+
+/* Widget chrome -- fills GridStack's own .grid-stack-item-content */
+.instrument-widget {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 10px;
+    background: linear-gradient(180deg, var(--instrument-bg-start), var(--instrument-bg-end));
+    border: 1px solid var(--instrument-border);
+    border-radius: 10px;
+    position: relative;
+    /* Explicit z-index (paired with position:relative above) establishes a
+       real stacking context, containing every descendant's own z-index
+       (.instrument-widget-remove, .instrument-info-icon-corner) inside it.
+       Without this, those children's z-index values were being compared
+       directly against the document root's stacking context -- where they
+       collided with style.css's .modal-overlay, which is ALSO z-index:5.
+       DOM order broke the tie in the grid's favor, so widget remove buttons
+       (and now info icons) were rendering on top of the "Add instrument"
+       modal instead of being hidden behind it. */
+    z-index: 0;
+    overflow: hidden;
+}
+
+.instrument-widget-body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    position: relative; /* anchor for .instrument-info-icon-corner (telltale badges) */
+}
+
+/* Claims the remaining space after the title in the flex column above, so
+   the Gauge/Vertical Gauge renderers' requestAnimationFrame-deferred size
+   measurement (see instruments-renderers.js) reads a real, already-laid-out
+   size instead of a canvas's tiny intrinsic default -- and centers the
+   canvas within whatever shape that space turns out to be. The canvas
+   itself is deliberately NOT sized by this flex box directly (no flex/
+   width/height rules on it here): it's given an explicit pixel width/height
+   in JS instead, since stretching a <canvas> element via CSS resizes its
+   box without resizing its drawing buffer, distorting the already-drawn
+   content -- that mismatch was the cause of gauges rendering squeezed/
+   oval instead of round. */
+.instrument-gauge-wrap {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.instrument-widget-remove {
+    display: none;
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 20px;
+    height: 20px;
+    line-height: 18px;
+    padding: 0;
+    border-radius: 4px;
+    border: 1px solid var(--instrument-border);
+    background: var(--instrument-bg-end);
+    color: var(--instrument-danger);
+    font-size: 13px;
+    cursor: pointer;
+    z-index: 5;
+}
+.instruments-edit-mode .instrument-widget-remove {
+    display: block;
+}
+
+.instruments-edit-mode .grid-stack-item-content {
+    outline: 1px dashed var(--instrument-border-subtle);
+}
+
+.instrument-title {
+    font-size: 12px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--instrument-muted);
+    text-align: center;
+}
+
+/* Clickable/tappable info icon + its shared popover -- see instruments.js's
+ * _buildTitle()/_showInfoTooltip() for why this replaces the app's usual
+ * hover-only .tooltip/.tooltiptext (style.css): that mechanism doesn't work
+ * on touch, and would get silently clipped by .instrument-widget's
+ * overflow:hidden anyway. The popover itself is appended to <body>, not
+ * nested in any widget, specifically to avoid that clipping. */
+.instrument-info-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 13px;
+    margin-left: 5px;
+    border-radius: 50%;
+    border: 1px solid var(--instrument-border-subtle);
+    color: var(--instrument-muted);
+    font-size: 9px;
+    font-style: italic;
+    font-family: Georgia, 'Times New Roman', serif;
+    line-height: 1;
+    cursor: pointer;
+    vertical-align: middle;
+}
+.instrument-info-icon:hover {
+    color: var(--instrument-accent);
+    border-color: var(--instrument-accent);
+}
+/* Telltale badges have no separate title row (see the status renderer's
+   'telltale' variant) -- the icon is pinned over the badge's own top-right
+   corner instead of sitting inline next to title text. */
+.instrument-info-icon-corner {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    z-index: 6;
+    background: rgba(5, 8, 12, .55);
+}
+.instrument-info-popover {
+    display: none;
+    position: fixed;
+    z-index: 1000;
+    max-width: 240px;
+    background: var(--instrument-bg-deepest);
+    color: var(--instrument-text);
+    border: 1px solid var(--instrument-border-subtle);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 1.4;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .5);
+    /* _refreshInfoIcon() puts the description and the raw param/value on
+       separate lines via a literal \n -- pre-line respects that single
+       newline as a real line break while still wrapping/collapsing normal
+       whitespace within each line. Plain textContent otherwise ignores \n
+       entirely. */
+    white-space: pre-line;
+}
+
+.instrument-value-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+.instrument-value {
+    font-size: 28px;
+    color: var(--instrument-accent);
+    text-shadow: 0 0 10px rgba(0, 229, 255, .5);
+    font-variant-numeric: tabular-nums;
+}
+.instrument-unit {
+    font-size: 12px;
+    color: var(--instrument-muted);
+}
+/* Value renderer's fault-active highlight (semantic:'fault' widgets only,
+   e.g. Last Error) -- see instruments.js's _isFaultActive() and
+   instruments-renderers.js's Value renderer. Quiet cyan (the default
+   .instrument-value look) at rest, this class only gets added once there's
+   an actual active fault to show. */
+.instrument-value.fault-active {
+    color: var(--instrument-danger);
+    text-shadow: 0 0 14px rgba(255, 59, 59, .75);
+    animation: instrument-fault-pulse 1s infinite;
+}
+/* Same "quiet unless interesting" idea as .fault-active, generalized to any
+   Value widget with severity-labeled zones (see instruments.js's
+   _zoneSeverity() and instruments-hints.js's semanticStyles) -- e.g. a 12V
+   aux reading stays plain cyan at a healthy voltage and only escalates once
+   it's actually low. */
+.instrument-value.zone-warning {
+    color: var(--instrument-warning);
+    text-shadow: 0 0 10px rgba(255, 180, 0, .5);
+}
+.instrument-value.zone-danger {
+    color: var(--instrument-danger);
+    text-shadow: 0 0 14px rgba(255, 59, 59, .75);
+    animation: instrument-fault-pulse 1s infinite;
+}
+
+/* Centered-Bar */
+.instrument-centerbar-track {
+    position: relative;
+    width: 100%;
+    height: 14px;
+    background: #050a0e;
+    border: 1px solid var(--instrument-border);
+    border-radius: 7px;
+    overflow: hidden;
+}
+.instrument-centerbar-zero {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--instrument-muted);
+    z-index: 2;
+}
+.instrument-centerbar-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: var(--instrument-blue);
+    transition: left .15s linear, width .15s linear;
+}
+.instrument-centerbar-fill.negative {
+    background: var(--instrument-blue);
+}
+.instrument-centerbar-fill.positive {
+    background: var(--instrument-green);
+}
+.instrument-centerbar-labels {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    font-size: 11px;
+    color: var(--instrument-muted);
+}
+.instrument-centerbar-value {
+    color: var(--instrument-text);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* State */
+.instrument-state-body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: center;
+    align-items: center;
+}
+.instrument-state-text {
+    font-size: 20px;
+    color: var(--instrument-text);
+    text-align: center;
+}
+.instrument-state-pill {
+    padding: 5px 12px;
+    border: 1px solid var(--instrument-border);
+    border-radius: 4px;
+    font-size: 13px;
+    letter-spacing: 1px;
+    color: var(--instrument-muted);
+    background: var(--instrument-bg-end);
+}
+.instrument-state-pill.active {
+    color: var(--instrument-bg-deepest);
+    background: var(--instrument-accent);
+    border-color: var(--instrument-accent);
+    box-shadow: 0 0 12px rgba(0, 229, 255, .6);
+}
+
+/* Boolean/Status */
+.instrument-status-body {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.instrument-status-label {
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: var(--instrument-text);
+}
+.instrument-status-led {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--instrument-bg-end);
+    border: 1px solid var(--instrument-border);
+    display: inline-block;
+}
+/* Explicit color (def.params.color, defaulting to fault->red/else->blue --
+   see the status renderer's update()) rather than a fixed on/fault binary,
+   so e.g. START/CRUISE/BRAKE can each read distinctly instead of every
+   active telltale looking identical. */
+.instrument-status-led.on.color-blue {
+    background: var(--instrument-blue);
+    border-color: var(--instrument-blue);
+    box-shadow: 0 0 12px rgba(42, 139, 255, .7);
+}
+.instrument-status-led.on.color-green {
+    background: var(--instrument-green);
+    border-color: var(--instrument-green);
+    box-shadow: 0 0 12px rgba(31, 191, 117, .7);
+}
+.instrument-status-led.on.color-amber {
+    background: var(--instrument-warning);
+    border-color: var(--instrument-warning);
+    box-shadow: 0 0 12px rgba(255, 180, 0, .7);
+}
+.instrument-status-led.on.color-red {
+    background: var(--instrument-danger);
+    border-color: var(--instrument-danger);
+    box-shadow: 0 0 12px rgba(255, 59, 59, .7);
+    animation: instrument-fault-pulse 1s infinite;
+}
+@keyframes instrument-fault-pulse {
+    50% { opacity: .55; }
+}
+
+/* "telltale" variant -- one pill-shaped badge whose own background/border/
+   glow conveys on/off + color, matching the EV-panel demo's actual
+   .telltale style exactly (dark background, dim by default, bright glow
+   when active). No separate LED dot or caption -- see the status
+   renderer's create(), this is the "self-explanatory, no title needed" case. */
+.instrument-telltale-badge {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 6px 10px;
+    border: 1px solid var(--instrument-border);
+    border-radius: 6px;
+    background: var(--instrument-bg-end);
+    color: var(--instrument-muted);
+    font-size: 14px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    transition: all .2s;
+    box-sizing: border-box;
+}
+.instrument-telltale-badge.on.color-blue {
+    color: #eaf5ff; background: rgba(42, 139, 255, .18); border-color: var(--instrument-blue);
+    box-shadow: 0 0 14px rgba(42, 139, 255, .55);
+}
+.instrument-telltale-badge.on.color-green {
+    color: #eafff5; background: rgba(31, 191, 117, .18); border-color: var(--instrument-green);
+    box-shadow: 0 0 14px rgba(31, 191, 117, .55);
+}
+.instrument-telltale-badge.on.color-amber {
+    color: #fff8ea; background: rgba(255, 180, 0, .18); border-color: var(--instrument-warning);
+    box-shadow: 0 0 14px rgba(255, 180, 0, .55);
+}
+.instrument-telltale-badge.on.color-red {
+    color: #fff0f0; background: rgba(255, 59, 59, .18); border-color: var(--instrument-danger);
+    box-shadow: 0 0 14px rgba(255, 59, 59, .6);
+    animation: instrument-fault-pulse 1s infinite;
+}
+
+/* Actions column keeps the app's normal button styling (already good
+ * contrast against any background) -- only the "currently editing" state
+ * gets a distinct highlight. */
+#instrumentsEditButton.active {
+    background: var(--instrument-accent) !important;
+    color: var(--instrument-bg-deepest) !important;
+}
+#instrumentsLayoutSelect {
+    /* style.css's base `select` rule has margin:5px on every side, but
+       `button` explicitly zeroes its left margin (margin:5px 5px 5px 0px)
+       -- that mismatch alone was enough to visibly offset this select to
+       the right of the "New layout"/"Delete layout" buttons and the
+       "Layout" heading's own rule above it, none of which share that extra
+       5px on the left. box-sizing:border-box makes width:100% include this
+       element's own border+padding instead of adding on top of it, so it
+       lines up with everything else in this column at the same 100% width
+       instead of overflowing past it. */
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin: 5px 5px 5px 0px;
+}
+/* Instruments' "large" modal usage (Add instrument -- the only app-modal-
+ * based dialog Instruments currently has) -- #large-modal-overlay/container
+ * are a SINGLE shared DOM element reused by the rest of the app too
+ * (firmware update, OTA, parameter database subscription, etc.), which all
+ * intentionally keep the app's plain light modal style -- so this class is
+ * added to the overlay only while instruments.addWidget() has it open, and
+ * removed again on every close path, rather than restyling those IDs
+ * unconditionally (see instruments.js's addWidget()). Confirmed live: the
+ * default light modal (#fefefe background) was a jarring, hard-to-read
+ * mismatch against every other dark-themed Instruments surface. */
+.instrument-modal-theme #large-modal-container {
+    /* Default is 50%/50% of the viewport -- absurdly oversized for what's
+       actually a short, 3-4 field form. Sized to its content instead. */
+    width: min(90vw, 420px);
+    height: auto;
+    max-height: 85vh;
+    overflow-y: auto;
+    background: linear-gradient(180deg, var(--instrument-bg-start), var(--instrument-bg-end));
+    border: 1px solid var(--instrument-border-subtle);
+    color: var(--instrument-text);
+}
+.instrument-modal-theme #large-modal-header {
+    color: var(--instrument-text);
+}
+.instrument-modal-theme .modal-close {
+    color: var(--instrument-accent-secondary);
+}
+.instrument-modal-theme .modal-content label {
+    display: block;
+    margin: 10px 0 4px 0;
+    font-size: 90%;
+    color: #8fa3ad;
+}
+.instrument-modal-theme .modal-content input,
+.instrument-modal-theme .modal-content select {
+    background: var(--instrument-bg-deepest);
+    color: var(--instrument-text);
+    border: 1px solid var(--instrument-border);
+    border-radius: 4px;
+    padding: 5px;
+    width: 100%;
+    box-sizing: border-box;
+}
+/* Add/Cancel side by side instead of stacked -- style.css's base `button`
+   rule is display:flex (block-level, for centering an icon+text pair
+   inside a single button), which otherwise makes each one claim a full
+   line on its own when appended as plain siblings. */
+.instrument-modal-theme .instrument-modal-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+}
+.instrument-modal-theme .instrument-modal-actions button {
+    flex: 1;
+    margin: 0;
+}
+/* Width/height side by side, same reasoning as .instrument-modal-actions --
+   without this each number input's own width:100% (above) would stack them.
+   Selector needs to match that rule's specificity (.instrument-modal-theme
+   .modal-content input) to actually win, not just come later in the file. */
+.instrument-modal-theme .instrument-modal-size-row {
+    display: flex;
+    gap: 8px;
+}
+.instrument-modal-theme .modal-content .instrument-modal-size-row input {
+    width: 50%;
+}
+
+label[for="instrumentsLayoutSelect"] {
+    display: block;
+    margin: 5px 0 2px 0;
+    font-size: 90%;
+    color: #666;
+}

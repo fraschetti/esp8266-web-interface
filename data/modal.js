@@ -40,6 +40,17 @@ var modal = {
 		var m = document.getElementById(modal + "-modal-overlay");
 		if ( m !== undefined ){
 			m.style.display = 'none';
+			// instrument-modal-theme (instruments.css) is a scoped dark-theme
+			// override a caller (instruments.js's addWidget()) can add before
+			// showModal() -- stripped here unconditionally, on every close
+			// path, rather than only where it was added: this modal overlay
+			// is a single shared DOM element reused across the whole app, and
+			// the built-in "X" close button (index.html) calls hideModal()
+			// directly, bypassing any caller-specific cleanup. Without this,
+			// closing via "X" left the class stuck on the shared element,
+			// silently darkening the next unrelated modal (firmware update,
+			// parameter database subscription, etc.) opened from elsewhere.
+			m.classList.remove('instrument-modal-theme');
 		}
 		else {
 			console.log("warning, hideModal, bad modal choice");
