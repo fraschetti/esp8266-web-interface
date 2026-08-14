@@ -20,6 +20,7 @@ Web interface for Huebner inverter
 - [Development](#development)
     - [Arduino](#arduino)
     - [PlatformIO](#platformio)
+- [Third-Party Assets](#third-party-assets)
 
 <!-- /MarkdownTOC -->
 </details>
@@ -206,4 +207,58 @@ make install
 ## Related links
 * https://github.com/esp8266/Arduino
 * https://arduino-esp8266.readthedocs.io/en/latest/index.html
+
+# Third-Party Assets
+
+Every third-party asset vendored into `data/` is MIT-licensed. The license
+text is identical for all of them (reproduced once below); copyright holders
+differ per package and are listed individually. Verified against each
+project's actual upstream LICENSE file, not assumed from the (in a few
+cases abbreviated) banner comment left in the vendored/minified file itself.
+
+**MIT License:**
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+**Copyright holders:**
+
+| Asset | Copyright | Source |
+|---|---|---|
+| Chart.js (`chart.min.js.gz`) | (c) 2014-2024 Chart.js Contributors | https://www.chartjs.org |
+| chartjs-plugin-annotation (`chartjs-annotation.min.js.gz`) | (c) 2016-2021 chartjs-plugin-annotation Contributors | https://github.com/chartjs/chartjs-plugin-annotation |
+| canvas-gauges (`gauge.min.js.gz`) | (c) 2016 Mykhailo Stadnyk | https://github.com/Mikhus/canvas-gauges |
+| jQuery, slim build (`jquery.core.min.js.gz`) | (c) OpenJS Foundation and other contributors | https://jquery.com |
+| jQuery Knob (`jquery.knob.min.js.gz`) | (c) 2012 Anthony Terrien | https://github.com/aterrien/jQuery-Knob |
+| GridStack.js (`gridstack.min.js.gz`, `gridstack.min.css.gz`) | (c) 2019-2025 Alain Dumesny; v0.4.0 and older (c) 2014-2018 Pavel Reznikov, Dylan Weiss | https://gridstackjs.com |
+| Feather Icons (`data/icon-*.svg`) | (c) 2013-2023 Cole Bemis | https://feathericons.com |
+
+Notes:
+- GridStack's own minified bundle doesn't embed its license text inline (only
+  a pointer to a separate `LICENSE.txt`, which itself points back to the
+  repo's root `LICENSE`) -- the table above traces that chain back to the
+  actual upstream license rather than relying on the bundle's comment alone.
+- `icon-gauge.svg` and `icon-arrange.svg` are original additions drawn to
+  match Feather's visual conventions (24x24 viewbox, 2px stroke, rounded
+  caps) -- neither is an official Feather icon, and Cole Bemis's copyright
+  doesn't cover either of them. `icon-arrange.svg` riffs on the same
+  "rounded board containing rectangular blocks" visual grammar used by
+  Feather's own `trello` icon and by Trello's actual product mark, but its
+  specific layout (three unevenly-sized tiles, tuned to look like this app's
+  own variable-size Instruments grid) is original, not traced from either.
 

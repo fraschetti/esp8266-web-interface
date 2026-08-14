@@ -20,6 +20,8 @@ data/*.gz
 !data/gauge.min.js.gz
 !data/jquery.core.min.js.gz
 !data/jquery.knob.min.js.gz
+!data/gridstack.min.js.gz
+!data/gridstack.min.css.gz
 
 # OpenSCAD render output -- regenerate from the .scad source after tuning
 # the measured-part dimensions at the top of the file.
