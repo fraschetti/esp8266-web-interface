@@ -186,7 +186,7 @@
 				<a class="tablink" onclick="ui.openPage('spotvalues', this, 'white')">
 					<img class="navimg" data-src="/icon-target.svg"><p class="navbar-text small-screen-hide">SPOT VALUES</p></a>
 				<a class="tablink" onclick="ui.openPage('plot', this, 'white')">
-					<img class="navimg" data-src="/icon-activity.svg"><p class="navbar-text small-screen-hide">PLOT & GAUGE</p></a>
+					<img class="navimg" data-src="/icon-activity.svg"><p class="navbar-text small-screen-hide">PLOT</p></a>
 				<a class="tablink" onclick="ui.openPage('instruments', this, 'white')">
 					<img class="navimg" data-src="/icon-gauge.svg"><p class="navbar-text small-screen-hide">INSTRUMENTS</p></a>
 				<a class="tablink" onclick="ui.openPage('logger', this, 'white')">
@@ -471,10 +471,6 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 						<button onclick="plot.pauseResumePlot()" disabled id="pauseButton">
 							<img class="buttonimg" data-src="/icon-pause.svg">Pause plot</button>
 
-						<!-- launch gauges -->
-						<button onclick="plot.launchGauges()">
-							<img class="buttonimg" data-src="/icon-clock.png">Launch gauges</button>
-
 						<h3 class="underline">Configure Plot</h3>
 						Data points : <input type="number" id="maxValues" step="1" min="10" max="10000" value="1000" /><br>
 						Burst length : <input type="number" id="burstLength" step="1" min="1" max="1000" value="10" />
@@ -490,7 +486,6 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 						<p>
 						<p>Copyright 2018 Johannes Huebner dev@johanneshuebner.com</p>
 						<p>Charting by <a href="http://chartjs.org/" target="_blank">chart.js</a></p>
-						<p>Gauges by <a href="https://github.com/Mikhus/canvas-gauges" target="_blank">Mykhailo Stadnyk</a></p>
 					</div>
 				</div>
 				<!-- END PLOT -->

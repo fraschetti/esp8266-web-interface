@@ -29,14 +29,6 @@ var plot = {
     items: null,
     time: 0,
 
-    /** @brief launch new tab showing gauges based fields selected from the plot&gauge page */
-    launchGauges: function()
-    {
-        var items = ui.getPlotItems();
-        var req = "gauges.html?items=" + items.names.join(',')
-        window.open(req);
-    },
-
     /** @brief generates chart at bottom of page */
     generateChart: function()
     {
