@@ -8,11 +8,12 @@ tmp
 data/.cache-version
 
 # Regenerated fresh by scripts/generate_gzip_assets.py on every build, for
-# index.html and every first-party data/*.js and data/*.css file -- derived
-# build artifacts, not source content, so tracking them would just be diff
-# noise and risk drifting from source if anyone forgot to rebuild before
-# committing. The hand-maintained third-party library .gz files below are
-# NOT touched by that script and stay tracked as real committed content.
+# index.html and every first-party data/*.js, data/*.css, and data/*.svg
+# file -- derived build artifacts, not source content, so tracking them
+# would just be diff noise and risk drifting from source if anyone forgot
+# to rebuild before committing. The hand-maintained third-party library .gz
+# files below are NOT touched by that script and stay tracked as real
+# committed content.
 data/*.gz
 !data/chart.min.js.gz
 !data/chartjs-annotation.min.js.gz

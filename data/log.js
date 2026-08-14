@@ -54,7 +54,7 @@ var log = {
 		// Add the delete button
 		var deleteButton = document.createElement("button");
 		var deleteButtonImg = document.createElement('img');
-		deleteButtonImg.src = '/icon-trash.png';
+		deleteButtonImg.src = '/icon-trash.svg';
 		deleteButton.appendChild(deleteButtonImg);
 		deleteButton.onclick = function() { this.parentNode.remove(); };
 		selectDiv.appendChild(deleteButton);

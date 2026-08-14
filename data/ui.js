@@ -1358,8 +1358,8 @@ var ui = {
 		var msg = "<p>A compressed '" + modal.escapeHtml(filename) + ".gz' already exists and will keep being served instead of this upload unless it's removed.</p>";
 		msg += "<p>Uploading will remove it -- this file will be served uncompressed until a new .gz is provided.</p>";
 		msg += "<div style=\"display:flex\">";
-		msg += "<button onclick=\"ui.uploadFileConfirmed('" + inputId + "');\"><img class=\"buttonimg\" src=\"/icon-check-circle.png\">Upload anyway</button>";
-		msg += "<button onclick=\"modal.hideModal('small');\"><img class=\"buttonimg\" src=\"/icon-x-square.png\">Cancel</button>";
+		msg += "<button onclick=\"ui.uploadFileConfirmed('" + inputId + "');\"><img class=\"buttonimg\" src=\"/icon-check-circle.svg\">Upload anyway</button>";
+		msg += "<button onclick=\"modal.hideModal('small');\"><img class=\"buttonimg\" src=\"/icon-x-square.svg\">Cancel</button>";
 		msg += "</div>";
 		modal.appendToModal('small', msg);
 		modal.showModal('small');
@@ -1396,8 +1396,8 @@ var ui = {
         modal.emptyModal('small');
         var msg = "<p>Are you sure you want to erase the flash?</p>";
         msg += "<div style=\"display:flex\">";
-        msg += "<a href=\"/swd/zero\"><button><img src=\"/icon-trash-2.png\">Erase flash</button></a>";
-        msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.png\">Cancel</button>";
+        msg += "<a href=\"/swd/zero\"><button><img src=\"/icon-trash-2.svg\">Erase flash</button></a>";
+        msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.svg\">Cancel</button>";
         msg += "</div>";
         modal.appendToModal('small', msg);
         modal.showModal('small');
@@ -1409,8 +1409,8 @@ var ui = {
 		modal.emptyModal('small');
         var msg = "<p>Are you sure you want to perform a hard reset?</p>";
         msg += "<div style=\"display:flex\">";
-        msg += "<button onclick=\"ui.performHardReset();\"><img src=\"/icon-rotate-ccw.png\">Hard reset</button>";
-        msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.png\">Cancel</button>";
+        msg += "<button onclick=\"ui.performHardReset();\"><img src=\"/icon-rotate-ccw.svg\">Hard reset</button>";
+        msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.svg\">Cancel</button>";
         msg += "</div>";
         modal.appendToModal('small', msg);
         modal.showModal('small');
@@ -1428,7 +1428,7 @@ var ui = {
 			modal.hideModal('small');
 			var msg = "<p>Hard reset complete</p>";
 			msg += "<div style=\"display:flex\">";
-			msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.png\">Close</button>";
+			msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.svg\">Close</button>";
 			msg += "</div>";
 			modal.appendToModal('small', msg);
 			modal.showModal('small');
@@ -1449,7 +1449,7 @@ var ui = {
     	var form = `
    	      <form id="update-form">
     	    <a onclick="ui.installFirmwareUpdate();"><button>
-    	        <img class="buttonimg" src="/icon-check-circle.png">Install firmware</button></a>
+    	        <img class="buttonimg" src="/icon-check-circle.svg">Install firmware</button></a>
     	  </form>
     	  <div id="progress" class="graph" style="display:none;">
 		    <div id="bar" style="width: 0"></div>
@@ -1510,7 +1510,7 @@ var ui = {
     	    <p>Choose a release to install</p>
     	    <select id="ota-release"></select>
     	    <a onclick="ui.installOTAFirmwareUpdate();"><button>
-    	        <img class="buttonimg" src="/icon-check-circle.png">Install firmware</button></a>
+    	        <img class="buttonimg" src="/icon-check-circle.svg">Install firmware</button></a>
     	  </form>
           <div id="ota-release-selected-div"></div>
     	  <div id="progress" class="graph">
@@ -1765,8 +1765,8 @@ var ui = {
 		modal.emptyModal('small');
 		var msg = "<p>Are you sure you want to discard any unsaved parameter settings and revert to the last saved state?";
 		msg += "<div style=\"display:flex;\">";
-		msg += "<button onclick=\"ui.restoreParamsFromFlash();\"><img class=\"buttonimg\" src=\"/icon-rotate-ccw.png\">Restore</button>";
-		msg += "<button onclick=\"modal.hideModal('small');\"><img class=\"buttonimg\" src=\"/icon-x-square.png\">Cancel</button>";
+		msg += "<button onclick=\"ui.restoreParamsFromFlash();\"><img class=\"buttonimg\" src=\"/icon-rotate-ccw.svg\">Restore</button>";
+		msg += "<button onclick=\"modal.hideModal('small');\"><img class=\"buttonimg\" src=\"/icon-x-square.svg\">Cancel</button>";
 		msg += "</div>";
 		modal.appendToModal('small', msg);
 		modal.showModal('small');
@@ -1885,7 +1885,7 @@ var ui = {
    	      <form id="parameter-subscribe-form">
    	          Subscription token : <input id="subscription-token" type="text" size="40">
     	      <a onclick="ui.parameterDatabaseSubscribe();"><button>
-    	          <img class="buttonimg" src="/icon-check-circle.png">Subscribe</button></a>
+    	          <img class="buttonimg" src="/icon-check-circle.svg">Subscribe</button></a>
     	  </form>
 
     	  <div id="progress" class="graph" style="display:none;">
@@ -1947,8 +1947,8 @@ var ui = {
 		modal.emptyModal('small');
 		var msg = "<p>Are you sure you want to unsubscribe from the Parameter Database parameter set?</p>";
         msg += "<div style=\"display:flex\">";
-        msg += "<button onclick=\"ui.parameterDatabaseCancelSubscription();\"><img src=\"/icon-trash-2.png\">Unsubscribe</button>";
-        msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.png\">Cancel</button>";
+        msg += "<button onclick=\"ui.parameterDatabaseCancelSubscription();\"><img src=\"/icon-trash-2.svg\">Unsubscribe</button>";
+        msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.svg\">Cancel</button>";
         msg += "</div>";
         modal.appendToModal('small', msg);
         modal.showModal('small');
@@ -1980,8 +1980,8 @@ var ui = {
 						var msg = "<p>A new version of the parameter set you are subscribed to in the Parameter Database is available. ";
 						msg += "Would you like to apply this update to the inverter?</p>";
 						msg += "<div style=\"display:flex\">";
-						msg += "<button onclick=\"ui.parameterDatabaseApplyUpdates();\"><img src=\"/icon-check-circle.png\">Apply</button>";
-						msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.png\">Cancel</button>";
+						msg += "<button onclick=\"ui.parameterDatabaseApplyUpdates();\"><img src=\"/icon-check-circle.svg\">Apply</button>";
+						msg += "<button onclick=\"modal.hideModal('small');\"><img src=\"/icon-x-square.svg\">Cancel</button>";
 						modal.appendToModal('small', msg);
 						modal.showModal('small');
 
@@ -2130,7 +2130,7 @@ var ui = {
 		// Add the delete button
 		var deleteButton = document.createElement("button");
 		var deleteButtonImg = document.createElement('img');
-		deleteButtonImg.src = '/icon-trash.png';
+		deleteButtonImg.src = '/icon-trash.svg';
 		deleteButton.appendChild(deleteButtonImg);
 		deleteButton.onclick = function() { this.parentNode.remove(); };
 		selectDiv.appendChild(deleteButton);
@@ -2218,7 +2218,7 @@ var ui = {
 		        	// delete button
 					var canDeleteCell = tr.insertCell(-1);
 					var cmd = "inverter.canMapping('del', '" + name + "');ui.populateExistingCanMappingTable();";
-		        	canDeleteCell.innerHTML = "<button onclick=\"" + cmd + "\"><img class=\"buttonimg\" src=\"/icon-trash.png\">Delete mapping</button>";
+		        	canDeleteCell.innerHTML = "<button onclick=\"" + cmd + "\"><img class=\"buttonimg\" src=\"/icon-trash.svg\">Delete mapping</button>";
 				}
 			}
 		});
@@ -2290,7 +2290,7 @@ var ui = {
 				var downloadButton = document.createElement('button');
 				var downloadImg = document.createElement('img');
 				downloadImg.className = 'buttonimg';
-				downloadImg.src = '/icon-download.png';
+				downloadImg.src = '/icon-download.svg';
 				downloadButton.appendChild(downloadImg);
 				downloadButton.appendChild(document.createTextNode('Download File'));
 				downloadLink.appendChild(downloadButton);
@@ -2301,7 +2301,7 @@ var ui = {
 				var deleteButton = document.createElement('button');
 				var deleteImg = document.createElement('img');
 				deleteImg.className = 'buttonimg';
-				deleteImg.src = '/icon-trash.png';
+				deleteImg.src = '/icon-trash.svg';
 				deleteButton.appendChild(deleteImg);
 				deleteButton.appendChild(document.createTextNode('Delete File'));
 				deleteButton.addEventListener('click', function() {
@@ -2317,8 +2317,8 @@ var ui = {
 		modal.emptyModal('small');
 		var msg = "<p>Are you sure you want to delete file '" + modal.escapeHtml(filename) + "'?</p>";
 		msg += "<div style=\"display:flex\">";
-		msg += "<button id=\"confirm-delete-file-btn\"><img class=\"buttonimg\" src=\"/icon-trash.png\">Delete file</button>";
-		msg += "<button onclick=\"modal.hideModal('small');\"><img class=\"buttonimg\" src=\"/icon-x-square.png\">Cancel</button>";
+		msg += "<button id=\"confirm-delete-file-btn\"><img class=\"buttonimg\" src=\"/icon-trash.svg\">Delete file</button>";
+		msg += "<button onclick=\"modal.hideModal('small');\"><img class=\"buttonimg\" src=\"/icon-x-square.svg\">Cancel</button>";
 		msg += "</div>";
 		modal.appendToModal('small', msg);
 		// addEventListener with `filename` captured by closure, rather than

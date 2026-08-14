@@ -124,7 +124,7 @@
 					</tr>
 				</table>
 				<button onclick="ui.canMapping();">
-					<img class="buttonimg" data-src="/icon-check-circle.png">Save CAN mapping</button>
+					<img class="buttonimg" data-src="/icon-check-circle.svg">Save CAN mapping</button>
 			</div>
 		</div>
 
@@ -136,25 +136,25 @@
 
             <div>
 				<a class="tablink" onclick="ui.openPage('dashboard', this, 'white')">
-					<img class="navimg" data-src="/icon-grid.png"><p class="navbar-text small-screen-hide">DASHBOARD</p></a>
+					<img class="navimg" data-src="/icon-grid.svg"><p class="navbar-text small-screen-hide">DASHBOARD</p></a>
 				<a class="tablink" onclick="ui.openPage('update', this, 'white')">
-					<img class="navimg" data-src="/icon-cpu.png"><p class="navbar-text small-screen-hide">UPDATE</p></a>
+					<img class="navimg" data-src="/icon-cpu.svg"><p class="navbar-text small-screen-hide">UPDATE</p></a>
 				<a class="tablink" onclick="ui.openPage('parameters', this, 'white')">
-					<img class="navimg" data-src="/icon-sliders.png"><p class="navbar-text small-screen-hide">PARAMETERS</p></a>
+					<img class="navimg" data-src="/icon-sliders.svg"><p class="navbar-text small-screen-hide">PARAMETERS</p></a>
 				<a class="tablink" onclick="ui.openPage('spotvalues', this, 'white')">
-					<img class="navimg" data-src="/icon-target.png"><p class="navbar-text small-screen-hide">SPOT VALUES</p></a>
+					<img class="navimg" data-src="/icon-target.svg"><p class="navbar-text small-screen-hide">SPOT VALUES</p></a>
 				<a class="tablink" onclick="ui.openPage('plot', this, 'white')">
-					<img class="navimg" data-src="/icon-activity.png"><p class="navbar-text small-screen-hide">PLOT & GAUGE</p></a>
+					<img class="navimg" data-src="/icon-activity.svg"><p class="navbar-text small-screen-hide">PLOT & GAUGE</p></a>
 				<a class="tablink" onclick="ui.openPage('logger', this, 'white')">
-					<img class="navimg" data-src="/icon-database.png"><p class="navbar-text small-screen-hide">DATA LOGGER</p></a>
+					<img class="navimg" data-src="/icon-database.svg"><p class="navbar-text small-screen-hide">DATA LOGGER</p></a>
 				<a class="tablink" onclick="ui.openPage('canmapping', this, 'white')">
-					<img class="navimg" data-src="/icon-repeat.png"><p class="navbar-text small-screen-hide">CAN MAPPING</p></a>
+					<img class="navimg" data-src="/icon-repeat.svg"><p class="navbar-text small-screen-hide">CAN MAPPING</p></a>
 				<a class="tablink" onclick="ui.openPage('wifi', this, 'white')">
-					<img class="navimg" data-src="/icon-wifi.png"><p class="navbar-text small-screen-hide">WIFI SETTINGS</p></a>
+					<img class="navimg" data-src="/icon-wifi.svg"><p class="navbar-text small-screen-hide">WIFI SETTINGS</p></a>
 				<a class="tablink" onclick="ui.openPage('files', this, 'white')">
-					<img class="navimg" data-src="/icon-file-text.png"><p class="navbar-text small-screen-hide">FILES</p></a>
+					<img class="navimg" data-src="/icon-file-text.svg"><p class="navbar-text small-screen-hide">FILES</p></a>
 				<a class="tablink" onclick="ui.openPage('support', this, 'white')">
-					<img class="navimg" data-src="/icon-help-circle.png"><p class="navbar-text small-screen-hide">SUPPORT</p></a>
+					<img class="navimg" data-src="/icon-help-circle.svg"><p class="navbar-text small-screen-hide">SUPPORT</p></a>
 			</div>
 
 			<!-- spinner div -->
@@ -195,9 +195,9 @@
 					<div class="main-right">
 						<h3 class="underline">Actions</h3>
 						<button onclick="ui.sendCmd('start 2');">
-							<img class="buttonimg" data-src="/icon-play.png">Start inverter in manual mode</button>
+							<img class="buttonimg" data-src="/icon-play.svg">Start inverter in manual mode</button>
 						<button onclick="ui.sendCmd('stop');">
-							<img class="buttonimg" data-src="/icon-square.png">Stop inverter</button>
+							<img class="buttonimg" data-src="/icon-square.svg">Stop inverter</button>
 
 					</div>
 
@@ -234,10 +234,10 @@
 						<h3 class="underline beta-feature" hidden>Bootloader</h3>
 						<form class="beta-feature" id="swduploadform" enctype="multipart/form-data" action="edit" method="POST" hidden>
 							<input id="swdupdatefile" name="swdupdatefile" type="file" onchange="ui.swdUpdate();" hidden />
-							<label class="butt" for="swdupdatefile"><img class="buttonimg" data-src="/icon-download.png">Install bootloader</label>
+							<label class="butt" for="swdupdatefile"><img class="buttonimg" data-src="/icon-download.svg">Install bootloader</label>
 						</form>
 						<a class="beta-feature" href="/swd/bin?bootloader" hidden><button>
-							<img class="buttonimg" data-src="/icon-download.png">Download bootloader</button></a>
+							<img class="buttonimg" data-src="/icon-download.svg">Download bootloader</button></a>
 
 						<h3 class="underline">Firmware</h3>
 
@@ -245,19 +245,19 @@
 						<form id="upload-firmware-form" enctype="multipart/form-data" action="edit" method="POST">
 							<input id="update-firmware-file" name="update-firmware-file" type="file" onchange="ui.uploadFirmwareFile();" hidden />
 							<label class="butt" for="update-firmware-file">
-							<img class="buttonimg" data-src="/icon-upload.png">Install firmware from file</label>
+							<img class="buttonimg" data-src="/icon-upload.svg">Install firmware from file</label>
 						</form>
 
 						<!-- OTA firmware update -->
 						<a href="#" class="beta-feature" onclick="ui.showOTAUpdateFirmwareModal();" hidden><button>
-							<img class="buttonimg" data-src="/icon-upload-cloud.png">Over the air firmware update</button></a>
+							<img class="buttonimg" data-src="/icon-upload-cloud.svg">Over the air firmware update</button></a>
 
 						<h3 class="underline">Web Interface</h3>
 
 						<!-- upload file -->
 						<form id="uploadform" enctype="multipart/form-data" action="edit" method="POST">
 							<input id="updatefile" name="updatefile" type="file" onchange="ui.uploadFile(this);" hidden />
-							<label class="butt" for="updatefile"><img class="buttonimg" data-src="/icon-upload.png">Upload file</label>
+							<label class="butt" for="updatefile"><img class="buttonimg" data-src="/icon-upload.svg">Upload file</label>
 						</form>
 
 					</div>
@@ -290,20 +290,20 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 
 						<!-- Save params to flash -->
 						<button onclick="ui.showParamsSavedModal();">
-							<img class="buttonimg" data-src="/icon-save.png">Save parameters to flash</button>
+							<img class="buttonimg" data-src="/icon-save.svg">Save parameters to flash</button>
 
 						<!-- Restore params from flash -->
 						<button onclick="ui.showRestoreParamsFromFlashConfirmationModal();">
-							<img class="buttonimg" data-src="/icon-rotate-ccw.png">Restore parameters from flash</button>
+							<img class="buttonimg" data-src="/icon-rotate-ccw.svg">Restore parameters from flash</button>
 
 						<!-- Download params file -->
 						<a download="params.json" href="data:text/json,{ }" id="paramDownload"><button>
-							<img class="buttonimg" data-src="/icon-download.png">Download parameters file</button></a>
+							<img class="buttonimg" data-src="/icon-download.svg">Download parameters file</button></a>
 
 						<!-- Load params from file -->
 						<form id="paramform" enctype="multipart/form-data" action="edit" method="POST">
 							<input id="paramfile" name="paramfile" type="file" onchange="ui.loadParametersFromFile();" hidden />
-							<label class="butt" for="paramfile"><img class="buttonimg" data-src="/icon-file-text.png">Load parameters from file</label>
+							<label class="butt" for="paramfile"><img class="buttonimg" data-src="/icon-file-text.svg">Load parameters from file</label>
 						</form>
 
 						<h3 class="underline">Parameter Database</h3>
@@ -313,27 +313,27 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 							<input type="text" style="display: none;" id="parameters_json" name="data"></input>
 							<input type="hidden" id="parameters_token" name="token" />
 							<button type="button" onclick="ui.parameterSubmit();">
-								<image class="buttonimg" data-src="/icon-upload-cloud.png">Submit parameters to OpenInverter</button>
+								<image class="buttonimg" data-src="/icon-upload-cloud.svg">Submit parameters to OpenInverter</button>
 						</form>
 
 						<!-- Subscribe to param set -->
 						<button onclick="ui.showSubscribeModal();">
-							<img class="buttonimg" data-src="/icon-download-cloud.png">Subscribe to parameter set</button>
+							<img class="buttonimg" data-src="/icon-download-cloud.svg">Subscribe to parameter set</button>
 
 						<button onclick="ui.parameterDatabaseShowUnsubscribeDialog();">
-							<img class="buttonimg" data-src="/icon-x-square.png">Stop subscription</button>
+							<img class="buttonimg" data-src="/icon-x-square.svg">Stop subscription</button>
 
 						<h3 class="underline">Misc</h3>
 
 						<a href="/syncofs.html" target="_blank">
-							<button><img class="buttonimg" data-src="/icon-search.png">Launch syncofs tuner</button></a>
+							<button><img class="buttonimg" data-src="/icon-search.svg">Launch syncofs tuner</button></a>
 
 						<button onclick="ui.toggleVisibility();">
-							<img class="buttonimg" data-src="/icon-eye.png">Toggle category visibility</button>
+							<img class="buttonimg" data-src="/icon-eye.svg">Toggle category visibility</button>
 
 						<!-- Params reference -->
 						<a href="https://openinverter.org/wiki/Parameters" target="_blank"><button>
-							<img class="buttonimg" data-src="/icon-help-circle.png">Parameter reference</button></a>
+							<img class="buttonimg" data-src="/icon-help-circle.svg">Parameter reference</button></a>
 
 						</p>
 						<p>
@@ -417,15 +417,15 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 
 						<!-- start plot -->
 						<button onclick="plot.startPlot()">
-							<img class="buttonimg" data-src="/icon-play.png">Start plot</button>
+							<img class="buttonimg" data-src="/icon-play.svg">Start plot</button>
 
 						<!-- stop plot -->
 						<button onclick="plot.stopPlot()">
-							<img class="buttonimg" data-src="/icon-square.png">Stop plot</button>
+							<img class="buttonimg" data-src="/icon-square.svg">Stop plot</button>
 
 						<!-- pause plot -->
 						<button onclick="plot.pauseResumePlot()" disabled id="pauseButton">
-							<img class="buttonimg" data-src="/icon-pause.png">Pause plot</button>
+							<img class="buttonimg" data-src="/icon-pause.svg">Pause plot</button>
 
 						<!-- launch gauges -->
 						<button onclick="plot.launchGauges()">
@@ -436,7 +436,7 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 						Burst length : <input type="number" id="burstLength" step="1" min="1" max="1000" value="10" />
 						<form id="plotConfiguration">
 							<a onclick="ui.addPlotItem();"><button type="button">
-								<img class="buttonimg" data-src="/icon-plus-circle.png">Add field to plot</button></a>
+								<img class="buttonimg" data-src="/icon-plus-circle.svg">Add field to plot</button></a>
 						</form>
 					</div>
 
@@ -459,15 +459,15 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 
 						<!-- Start logging -->
 						<button onclick="log.start();" id="startstop">
-							<img class="buttonimg" data-src="/icon-play.png">Start logging</button>
+							<img class="buttonimg" data-src="/icon-play.svg">Start logging</button>
 
 						<!-- Stop logging -->
 						<button onclick="log.stop();">
-							<img class="buttonimg" data-src="/icon-square.png">Stop logging</button>
+							<img class="buttonimg" data-src="/icon-square.svg">Stop logging</button>
 
 						<!-- Save -->
 						<button onclick="log.save();">
-							<img class="buttonimg" data-src="/icon-save.png">Save as...</button>
+							<img class="buttonimg" data-src="/icon-save.svg">Save as...</button>
 
 						<h3 class="underline">Configure Logger</h3>
 						<label for="data-logger-samples">Samples per line: </label>
@@ -476,7 +476,7 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 						<label for="data-logger-minmax">Include Min/Max values</label><br>
 						<form id="data-logger-configuration">
 							<a onclick="log.addLogItem();"><button type="button">
-								<img class="buttonimg" data-src="/icon-plus-circle.png">Add field to log</button></a>
+								<img class="buttonimg" data-src="/icon-plus-circle.svg">Add field to log</button></a>
 						</form>
 					</div>
 
@@ -495,11 +495,11 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 					<div class="main-right">
 						<h3 class="underline">Actions</h3>
 						<button onclick="modal.showModal('can-mapping');">
-							<img class="buttonimg" data-src="/icon-plus-circle.png">Add new mapping</button>
+							<img class="buttonimg" data-src="/icon-plus-circle.svg">Add new mapping</button>
 						<button onclick="ui.sendCmd('can clear');">
-							<img class="buttonimg" data-src="/icon-trash-2.png">Remove all mappings</button>
+							<img class="buttonimg" data-src="/icon-trash-2.svg">Remove all mappings</button>
 						<button onclick="ui.showParamsSavedModal();">
-							<img class="buttonimg" data-src="/icon-save.png">Save mappings to flash</button>
+							<img class="buttonimg" data-src="/icon-save.svg">Save mappings to flash</button>
 					</div>
 
 					<div class="main-left">
@@ -534,7 +534,7 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 							<p><label for="apPW">AP WPA2 Password: </label><input id="apPW" name="apPW" type="password" autocomplete="new-password" title="Must be at leat 8 characters long"/>
 								<a href="#" id="apPW-toggle" class="pw-toggle" onclick="wifi.togglePasswordVisibility('apPW'); return false;">Show</a></p><br>
 							<a href="#" onclick="wifi.wifiStationForm('wifiStationForm');"><button type="button">
-								<img class="buttonimg" data-src="/icon-check-circle.png">Modify</button></a>
+								<img class="buttonimg" data-src="/icon-check-circle.svg">Modify</button></a>
 						</form>
 						<hr>
 						<h2>Station Settings</h2>
@@ -545,7 +545,7 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 								<a href="#" id="staPW-toggle" class="pw-toggle" onclick="wifi.togglePasswordVisibility('staPW'); return false;">Show</a></p>
 							Current IP Address: <span id="staIP"></span>
 							<a href="#" onclick="wifi.wifiStationForm('wifiClientForm');"><button type="button">
-								<img class="buttonimg" data-src="/icon-check-circle.png">Modify</button></a>
+								<img class="buttonimg" data-src="/icon-check-circle.svg">Modify</button></a>
 						</form>
 					</div>
 				</div>
@@ -566,7 +566,7 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 							     triggering element through instead of relying on either id. -->
 							<input id="updatefile2" name="updatefile" type="file" onchange="ui.uploadFile(this);" hidden />
 							<label class="butt" for="updatefile2">
-								<img class="buttonimg" data-src="/icon-upload.png">Upload file</label>
+								<img class="buttonimg" data-src="/icon-upload.svg">Upload file</label>
 						</form>
 					</div>
 					<div class="main-left">
@@ -587,7 +587,7 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 					<div class="main-right">
 						<h3 class="underline">Actions</h3>
 						<a href="/remote.html"><button>
-							<img class="buttonimg" data-src="/icon-tool.png">Start remote support session</button></a>
+							<img class="buttonimg" data-src="/icon-tool.svg">Start remote support session</button></a>
 					</div>
 					<div class="main-left">
 						<h2>Support</h2>

@@ -1,8 +1,8 @@
 Import("env")
 
 # Regenerates .gz siblings for every first-party static asset (index.html,
-# data/*.js, data/*.css) before every build, so the filesystem image always
-# ships current, pre-compressed content -- see handleFileRead()'s
+# data/*.js, data/*.css, data/*.svg) before every build, so the filesystem
+# image always ships current, pre-compressed content -- see handleFileRead()'s
 # .gz-preferring lookup in esp8266-web-interface.ino. Runs unconditionally
 # rather than only when a source file's mtime changed: gzipping something
 # this small is effectively free, and unconditional regeneration can never
@@ -30,6 +30,7 @@ data_dir = os.path.join(project_dir, "data")
 candidates = set()
 candidates.update(glob.glob(os.path.join(data_dir, "*.js")))
 candidates.update(glob.glob(os.path.join(data_dir, "*.css")))
+candidates.update(glob.glob(os.path.join(data_dir, "*.svg")))
 candidates.add(os.path.join(data_dir, "index.html"))
 
 regenerated = []
