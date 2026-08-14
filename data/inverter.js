@@ -132,6 +132,7 @@ var inverter = {
 	// coordinate with every other possible concurrent caller.
 	_requestQueue: [],
 	_activeXhr: null,
+	_activeCmd: null,
 
 	// This project's docstrings.js (name + per-option tooltips) is written and
 	// verified specifically against stm32-sine/stm32-sine-FOC -- but this same
@@ -167,6 +168,7 @@ var inverter = {
 		var next = inverter._requestQueue.shift();
 		var xmlhttp = new XMLHttpRequest();
 		inverter._activeXhr = xmlhttp;
+		inverter._activeCmd = next.cmd;
 
 		// Encoded because cmd can be raw user input (the dashboard command box) --
 		// unencoded, a stray &, #, or % would corrupt the query string. The ESP
@@ -178,6 +180,7 @@ var inverter = {
 		xmlhttp.onload = function()
 		{
 			inverter._activeXhr = null;
+			inverter._activeCmd = null;
 			// A response arrived at all -- the ESP itself is reachable, so any
 			// failure to parse it below is on the ESP<->STM link, not the browser<->ESP one.
 			if (next.replyFunc) next.replyFunc(this.responseText, false);
@@ -193,6 +196,7 @@ var inverter = {
 		xmlhttp.onerror = function()
 		{
 			inverter._activeXhr = null;
+			inverter._activeCmd = null;
 			if (next.replyFunc) next.replyFunc("", true);
 			inverter._pump();
 		}
@@ -206,23 +210,33 @@ var inverter = {
 		xmlhttp.send();
 	},
 
-	/** @brief discard every not-yet-started queued command, and abort whichever
-	 * one is currently in flight (if any) -- without invoking its replyFunc, so
-	 * a discarded command can't still trip a retry-then-error-bar path (e.g.
-	 * _fetchParamList's) for a poll nobody's waiting on anymore. For a caller
-	 * (pauseAutoReload) that's about to hand the inverter's undivided attention
-	 * to a fast poller -- see _requestQueue's comment for why this needs to
-	 * happen immediately rather than just letting the stale request run its
-	 * course in the background. */
+	/** @brief discard the ambient poll's own not-yet-started queued command,
+	 * and abort it if it's the one currently in flight -- without invoking its
+	 * replyFunc, so a discarded command can't still trip a retry-then-error-bar
+	 * path for a poll nobody's waiting on anymore. For a caller
+	 * (pauseAutoReload) about to hand the inverter's undivided attention to a
+	 * fast poller.
+	 *
+	 * Scoped to "json"/"json hidden" -- the only two commands the ambient poll
+	 * itself ever sends -- rather than wiping the whole shared queue. An
+	 * unconditional wipe here was a real bug: another caller's own
+	 * legitimately-queued request (e.g. the Instruments fast loop's first
+	 * "stream", queued behind an in-flight ambient "json") could get discarded
+	 * by this running moments later, with nothing left to ever redispatch or
+	 * retry it. */
 	cancelPending: function()
 	{
-		inverter._requestQueue = [];
-		if (inverter._activeXhr)
+		inverter._requestQueue = inverter._requestQueue.filter(function(item) {
+			return item.cmd !== 'json' && item.cmd !== 'json hidden';
+		});
+		if (inverter._activeXhr && (inverter._activeCmd === 'json' || inverter._activeCmd === 'json hidden'))
 		{
 			var xhr = inverter._activeXhr;
 			inverter._activeXhr = null;
+			inverter._activeCmd = null;
 			xhr.onload = xhr.onerror = xhr.ontimeout = null;
 			xhr.abort();
+			inverter._pump();
 		}
 	},
 
