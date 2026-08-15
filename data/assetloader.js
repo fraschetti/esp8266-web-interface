@@ -7,11 +7,17 @@
 // element below it) actually exists.
 var CACHE_VERSION = "__CACHE_VERSION__";
 
-// try/finally so #boot-overlay (see index.html's <head> style block and the
-// div itself, right after <body>) always gets removed even if something
-// above throws -- a raw page stuck permanently hidden behind a loading
-// screen would be a much worse failure mode than briefly showing unstyled
-// content.
+// Fades out via .boot-overlay-hidden (index.html) rather than an instant cut.
+// Guarded against double-calls: both the load listener and its timeout
+// backstop below can fire this.
+function removeBootOverlay() {
+  var overlay = document.getElementById("boot-overlay");
+  if (!overlay || overlay.classList.contains("boot-overlay-hidden")) return;
+  overlay.classList.add("boot-overlay-hidden");
+  overlay.addEventListener("transitionend", function() { overlay.remove(); }, { once: true });
+  setTimeout(function() { overlay.remove(); }, 400); // backstop if transitionend never fires
+}
+
 try
 {
   document.querySelectorAll("[data-src]").forEach(function(el) {
@@ -30,9 +36,13 @@ try
   document.querySelectorAll("[data-href]").forEach(function(el) {
     el.href = el.dataset.href + "?v=" + CACHE_VERSION;
   });
+
+  // Wait for the assigned resources to actually finish (not just start) so
+  // the overlay doesn't drop before style.css/instruments.css are applied.
+  window.addEventListener("load", removeBootOverlay);
+  setTimeout(removeBootOverlay, 8000); // backstop if 'load' never fires
 }
-finally
+catch (e)
 {
-  var overlay = document.getElementById("boot-overlay");
-  if (overlay) overlay.remove();
+  removeBootOverlay(); // don't get stuck behind the overlay if the above threw
 }

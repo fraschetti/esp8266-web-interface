@@ -76,6 +76,13 @@ html, body {
     margin:0;
     padding:0;
     height: 100%;
+    /* Every region that's actually meant to scroll already manages its own
+       overflow (#navbar, .main-left) -- an outer page-level scrollbar was
+       never intentional, just an easy trap with this many nested
+       height:100vh/100% declarations: any sub-pixel rounding mismatch
+       anywhere in that chain is enough to trigger one, confirmed live as a
+       small scroll on every tab, even ones with no content near the fold. */
+    overflow: hidden;
     overflow-anchor: none;
 }
 
@@ -142,19 +149,18 @@ html, body {
     overflow-y: scroll;
     height:100%;
     overflow-x:hidden;
+    transition: width 0.2s ease;
 }
 
 #navbar a {
     text-decoration: none;
-    display: block;
     margin:0;
     color: black;
-    float: left;
+    /* display/float not set here -- would beat .tablink's own on specificity
+       and break its centering. */
 }
 
 #navbar img {
-    display: block;
-    float: left;
     padding: 5px 10px 5px 10px;
 }
 
@@ -194,7 +200,33 @@ html, body {
     right: 0;
     bottom: 0;
     left: 180px;
-    transition: opacity 0.2s ease, filter 0.2s ease;
+    transition: opacity 0.2s ease, filter 0.2s ease, left 0.2s ease, width 0.2s ease;
+}
+
+/* One class (toggled by ui.toggleNavbar(), the logo's onclick) on #content --
+ * the shared ancestor of #navbar/#content-wrapper -- collapses the navbar to
+ * icon-only and hides the current tab's .main-right sidebar together. */
+#content.ui-compact #navbar {
+    width: 60px;
+}
+#content.ui-compact #content-wrapper {
+    left: 60px;
+    width: calc(100% - 60px);
+}
+#content.ui-compact #logo {
+    height: 50px;
+}
+/* .tabdiv's margin-left is a static 60px sized for the expanded navbar --
+   left a dead gap next to the collapsed one otherwise. */
+#content.ui-compact .tabdiv {
+    margin-left: 0;
+}
+#content.ui-compact .small-screen-hide {
+    display: none;
+}
+/* .main-left (flex-grow) reclaims the width automatically. */
+#content.ui-compact .main-right {
+    display: none;
 }
 
 #content-wrapper-inner {
@@ -362,18 +394,19 @@ tr:hover {
 }
 
 .tablink {
-    /* Always exactly as wide as #navbar itself (180px normally, 60px collapsed
-       via ui.shrinkNavbar()) -- a fixed 200px here used to just get clipped by
-       #navbar's overflow-x:hidden when collapsed, instead of resizing, which
-       showed as a truncated/off-center sliver of the row rather than a clean
-       icon-only link. */
+    /* Full #navbar width so it resizes with it instead of clipping when collapsed. */
     width: 100%;
     display: flex;
-    justify-content: center;
+    /* Left-aligned so icons stay in a straight column regardless of label
+       length; centered only when collapsed (below), once the label's gone. */
     align-items: center;
     line-height: 30px;
     padding: 0px;
     cursor: pointer;
+}
+
+#content.ui-compact .tablink {
+    justify-content: center;
 }
 
 .tablink.is-active {
@@ -395,6 +428,14 @@ tr:hover {
 
 #params table {
     width: 100%;
+}
+
+/* Sized/positioned parent for Chart.js's responsive:true, maintainAspectRatio:false. */
+.chart-container {
+    position: relative;
+    width: 100%;
+    height: 50vh;
+    max-height: 500px;
 }
 
 #canvas {
@@ -433,19 +474,32 @@ tr:hover {
     margin-right: 10px;
     height: 100vh;
     overflow-y: auto;
+    overflow-x: auto; /* wide tables scroll here instead of widening the page */
 }
 
 .main-right {
-    height: 100%;
+    /* 100vh, not 100% -- .tabdiv (this element's containing block) has no
+       explicit height of its own, so a percentage here has nothing definite
+       to resolve against and the overflow-y below has no real box to
+       constrain -- confirmed live as content just growing past the visible
+       area instead of scrolling. .main-left already used 100vh for the same
+       reason. */
+    height: 100vh;
     padding-top: 10px;
     order: 3;
     flex: 0 0 15%;
+    overflow-y: auto;
+}
+
+.main-right-empty {
+    display: none;
 }
 
 /* dashboard */
 
 .dash-row {
     display: flex;
+    flex-wrap: wrap; /* drop to a new row instead of squeezing narrower than .dash-box's basis */
 }
 
 .dash-box {
@@ -583,10 +637,7 @@ tr:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* .tablink above is float:left at 100% width, leaving no room beside it --
-     without clearing that float, this collapses to 0 width instead of
-     dropping below it (same reason #uptime-footer clears below). */
-  clear: both;
+  clear: both; /* guards against #version's float:left below, if ever reordered */
 }
 
 /* The default p{} bottom margin (style.css's global rule) throws off vertical

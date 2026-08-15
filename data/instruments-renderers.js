@@ -38,6 +38,16 @@
 instruments.renderers.value = {
     label: 'Value',
 
+    // Only meaningful for a semantic with zones (temperature/auxvoltage/
+    // etc.) -- shown regardless since configFields has no per-semantic
+    // conditional display, same as e.g. status's "Bit" field showing even
+    // for non-bitmask params. Blank means "use the firmware companion or
+    // semantic default, if any" -- see instruments._withEffectiveSafeZone().
+    configFields: [
+        { key: 'safeMin', label: 'Safe range min (blank = automatic)', type: 'number' },
+        { key: 'safeMax', label: 'Safe range max (blank = automatic)', type: 'number' }
+    ],
+
     create: function(el, def)
     {
         var described = instruments.describeParam(def.params.name);
@@ -57,7 +67,7 @@ instruments.renderers.value = {
         return { valueEl: valueEl, unitEl: unitEl, titleEl: titleEl };
     },
 
-    update: function(handle, described)
+    update: function(handle, described, def)
     {
         instruments._refreshInfoIcon(handle.titleEl._infoIcon, described);
 
@@ -99,7 +109,7 @@ instruments.renderers.value = {
         }
         else
         {
-            var severity = instruments._zoneSeverity(described);
+            var severity = instruments._zoneSeverity(instruments._withEffectiveSafeZone(described, def));
             handle.valueEl.classList.toggle('zone-warning', severity === 'warning');
             handle.valueEl.classList.toggle('zone-danger', severity === 'danger');
         }
@@ -141,6 +151,12 @@ instruments._buildCanvasGaugeRenderer = function(opts)
     return {
         label: opts.label,
 
+        // Same override as the Value/Centered-Bar renderers -- see instruments._withEffectiveSafeZone().
+        configFields: [
+            { key: 'safeMin', label: 'Safe range min (blank = automatic)', type: 'number' },
+            { key: 'safeMax', label: 'Safe range max (blank = automatic)', type: 'number' }
+        ],
+
         create: function(el, def)
         {
             var name = def.params.name;
@@ -164,7 +180,7 @@ instruments._buildCanvasGaugeRenderer = function(opts)
             canvas.id = opts.canvasIdPrefix + def.id;
             wrap.appendChild(canvas);
 
-            var handle = { gauge: null, min: described.min, max: described.max, latest: described, lastSize: 0, titleEl: titleEl };
+            var handle = { gauge: null, min: described.min, max: described.max, latest: described, lastSize: 0, titleEl: titleEl, def: def };
 
             // A single requestAnimationFrame-deferred measurement only
             // catches the very first paint -- GridStack settles column
@@ -185,7 +201,7 @@ instruments._buildCanvasGaugeRenderer = function(opts)
                 canvas.style.height = size.height + 'px';
 
                 var d = handle.latest;
-                var s = instruments.styleFor(d);
+                var s = instruments.styleFor(instruments._withEffectiveSafeZone(d, def));
                 // Speed is genuinely integer on real hardware: Encoder::
                 // GetSpeed() (inc_encoder.cpp) truncates via FP_TOINT (a
                 // bit-shift, not rounding) before Param::SetInt stores it,
@@ -268,7 +284,7 @@ instruments._buildCanvasGaugeRenderer = function(opts)
 
             if (described.min !== handle.min || described.max !== handle.max)
             {
-                var s = instruments.styleFor(described);
+                var s = instruments.styleFor(instruments._withEffectiveSafeZone(described, handle.def));
                 // Same integer-semantic gate as create() above -- min/max
                 // can change live (e.g. speed's fmax/respolepairs-derived
                 // ceiling isn't known until the fast loop's companion fetch
@@ -347,15 +363,17 @@ instruments.renderers.lineargauge = instruments._buildCanvasGaugeRenderer({
     showUnits: false,
     computeSize: function(rect) {
         var height = Math.max(60, rect.height || 140);
-        // *0.8 -- without it this sizes to the wrap's full available width,
-        // and canvas-gauges draws its tick-number labels right up against
-        // the canvas's own edge with no margin of its own, reading as
-        // cramped against the widget's outer border (only the 10px widget
-        // padding stood between them). The wrap already centers its
-        // contents (flex + justify-content:center), so shrinking the
-        // canvas below its full width opens real breathing room on both
-        // sides for free.
-        var width = Math.max(24, Math.min((rect.width || 50) * 0.8, height * 0.45));
+        // height*0.4 is load-bearing, not just a size preference: canvas-
+        // gauges picks the gauge's orientation from whichever dimension the
+        // canvas is constructed with is larger, not a separate config flag
+        // (see this renderer's own file-level comment). Dropping this cap
+        // entirely (tried once) let width reach/exceed height on a wide
+        // widget and flipped the whole gauge to horizontal -- confirmed live
+        // as the garbled, doubled-tick-label wreckage that produced. Text
+        // size instead comes from keeping the *bar* narrow via barWidth
+        // below, independent of canvas size, plus an explicit
+        // fontNumbersSize -- not from growing the canvas past this cap.
+        var width = Math.max(28, Math.min((rect.width || 60) * 0.8, height * 0.4));
         return { width: width, height: height };
     },
     applyShapeConfig: function(config, s) {
@@ -371,6 +389,11 @@ instruments.renderers.lineargauge = instruments._buildCanvasGaugeRenderer({
         // rectangular bar instead, matching every other straight-edged
         // widget in this panel.
         config.barBeginCircle = 0;
+        // Narrow bar (% of the now-full-width canvas, default is 20) so the
+        // label text on both sides has real room, plus an explicit bump to
+        // fontNumbersSize rather than leaving it to auto-scale alone.
+        config.barWidth = 14;
+        config.fontNumbersSize = 26;
     },
     // "Quiet unless interesting" for the value readout itself, same as the
     // Value renderer's zone-severity handling -- e.g. Battery Voltage's
@@ -379,7 +402,7 @@ instruments.renderers.lineargauge = instruments._buildCanvasGaugeRenderer({
     // instruments._zonesFor()). Only updates the gauge when severity
     // actually changes, not every tick.
     extraUpdate: function(handle, described) {
-        var severity = instruments._zoneSeverity(described);
+        var severity = instruments._zoneSeverity(instruments._withEffectiveSafeZone(described, handle.def));
         if (severity !== handle.severity)
         {
             handle.severity = severity;
@@ -400,6 +423,12 @@ instruments.renderers.lineargauge = instruments._buildCanvasGaugeRenderer({
 // ---------------------------------------------------------------------
 instruments.renderers.centeredbar = {
     label: 'Centered Bar',
+
+    // Same override as the Value renderer -- see instruments._withEffectiveSafeZone().
+    configFields: [
+        { key: 'safeMin', label: 'Safe range min (blank = automatic)', type: 'number' },
+        { key: 'safeMax', label: 'Safe range max (blank = automatic)', type: 'number' }
+    ],
 
     create: function(el, def)
     {
@@ -431,7 +460,7 @@ instruments.renderers.centeredbar = {
         return { fill: fill, zero: zero, minLabel: minLabel, valueLabel: valueLabel, maxLabel: maxLabel, titleEl: titleEl };
     },
 
-    update: function(handle, described)
+    update: function(handle, described, def)
     {
         instruments._refreshInfoIcon(handle.titleEl._infoIcon, described);
 
@@ -454,6 +483,13 @@ instruments.renderers.centeredbar = {
         handle.valueLabel.textContent = described.exists
             ? instruments.formatNumber(raw) + (described.unit ? ' ' + described.unit : '')
             : '--';
+
+        // Same "quiet unless interesting" treatment as the Value renderer --
+        // e.g. SOC stays plain cyan until it's actually low, same real-or-
+        // configured threshold either way (instruments._withEffectiveSafeZone()).
+        var severity = described.exists ? instruments._zoneSeverity(instruments._withEffectiveSafeZone(described, def)) : null;
+        handle.valueLabel.classList.toggle('zone-warning', severity === 'warning');
+        handle.valueLabel.classList.toggle('zone-danger', severity === 'danger');
     },
 
     destroy: function() {}

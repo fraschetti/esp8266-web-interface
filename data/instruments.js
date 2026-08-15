@@ -213,7 +213,7 @@ var instruments = {
         instruments.grid = GridStack.init({
             cellHeight: 80,
             margin: 5,
-            staticGrid: true, // start locked -- "Edit layout" unlocks it, see setEditMode()
+            staticGrid: true, // start locked -- "Edit panel" unlocks it, see setEditMode()
             float: true
         }, document.getElementById('instruments-grid'));
 
@@ -246,7 +246,7 @@ var instruments = {
             });
         }
 
-        instruments._populateLayoutSelect();
+        instruments._updatePanelName();
         instruments._loadActiveLayoutIntoGrid();
         instruments.initialized = true;
     },
@@ -532,7 +532,7 @@ var instruments = {
      * much smaller internal title instead, which is why titles looked
      * inconsistent -- present on some widget types, easy to miss on others).
      * @param def        the widget definition -- def.title, if set (via the
-     *                   "Add widget" form's Title field), overrides the raw
+     *                   "Add instrument" form's Title field), overrides the raw
      *                   param name, e.g. "din_start" -> "Start". Falsy/unset
      *                   falls back to the raw name.
      * @param described  this widget's current describeParam() output --
@@ -757,6 +757,40 @@ var instruments = {
         return null;
     },
 
+    /** @brief returns `described` as-is, or a shallow copy with safeMin/
+     * safeMax overridden, in priority order: (1) this widget's own
+     * def.params.safeMin/safeMax (see the Value renderer's configFields),
+     * (2) whatever describeParam() already resolved from a real firmware
+     * companion (e.g. udcmin/udcmax), (3) hints.safeZoneDefaultFor() for
+     * semantics with no firmware companion at all (currently just
+     * auxvoltage). Lets a per-widget/semantic override feed the same
+     * real-threshold branch of _zonesFor() a firmware companion would. */
+    _withEffectiveSafeZone: function(described, def)
+    {
+        var params = def && def.params;
+        var overrideMin = params && params.safeMin !== undefined && params.safeMin !== '' ? Number(params.safeMin) : undefined;
+        var overrideMax = params && params.safeMax !== undefined && params.safeMax !== '' ? Number(params.safeMax) : undefined;
+        var safeMin = !isNaN(overrideMin) && overrideMin !== undefined ? overrideMin : described.safeMin;
+        var safeMax = !isNaN(overrideMax) && overrideMax !== undefined ? overrideMax : described.safeMax;
+
+        if (typeof safeMin !== 'number' || typeof safeMax !== 'number')
+        {
+            var fallback = hints.safeZoneDefaultFor(described.semantic);
+            if (fallback)
+            {
+                if (typeof safeMin !== 'number') safeMin = fallback.safeMin;
+                if (typeof safeMax !== 'number') safeMax = fallback.safeMax;
+            }
+        }
+
+        if (safeMin === described.safeMin && safeMax === described.safeMax) return described;
+        var copy = {};
+        for (var k in described) copy[k] = described[k];
+        copy.safeMin = safeMin;
+        copy.safeMax = safeMax;
+        return copy;
+    },
+
     /** @brief whether a semantic:'fault' described value represents an
      * actually-active fault right now, vs. a "nothing wrong" sentinel --
      * used by the Value renderer to decide whether to visually call a widget
@@ -840,7 +874,7 @@ var instruments = {
 
     /** @brief create one widget from a definition and mount it into a
      * GridStack cell. Called both when loading a saved layout and from the
-     * "Add widget" flow.
+     * "Add instrument" flow.
      * @param def { id, type, x, y, w, h, params: {name, variant, bit} } */
     createWidget: function(def)
     {
@@ -860,10 +894,21 @@ var instruments = {
         var contentEl = el.querySelector('.grid-stack-item-content');
         contentEl.classList.add('instrument-widget');
 
+        var editBtn = document.createElement('button');
+        editBtn.className = 'instrument-widget-edit';
+        editBtn.type = 'button';
+        editBtn.title = 'Edit instrument';
+        editBtn.textContent = '✎'; // pencil
+        editBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            instruments.editWidget(def.id);
+        });
+        contentEl.appendChild(editBtn);
+
         var removeBtn = document.createElement('button');
         removeBtn.className = 'instrument-widget-remove';
         removeBtn.type = 'button';
-        removeBtn.title = 'Remove widget';
+        removeBtn.title = 'Remove instrument';
         removeBtn.textContent = '×';
         removeBtn.addEventListener('click', function(e) {
             e.stopPropagation();
@@ -893,10 +938,15 @@ var instruments = {
         // names are needed right now (see instruments-datastore.js).
         w.unsubscribe = datastore.subscribe(paramName, function(described) {
             w.renderer.update(w.handle, described, w.def);
+            instruments._checkPriming();
         });
     },
 
-    removeWidget: function(id)
+    /** @brief unsubscribes/destroys/un-mounts widget `id` without touching
+     * the persisted layout array -- shared by removeWidget() (which then
+     * drops the entry) and editWidget()'s submit handler (which then
+     * recreates it in place with the same id/position). */
+    _teardownWidget: function(id)
     {
         var w = instruments.widgets[id];
         if (!w) return;
@@ -907,6 +957,12 @@ var instruments = {
         if (w.renderer.destroy) w.renderer.destroy(w.handle);
         instruments.grid.removeWidget(w.el);
         delete instruments.widgets[id];
+    },
+
+    removeWidget: function(id)
+    {
+        if (!instruments.widgets[id]) return;
+        instruments._teardownWidget(id);
 
         // Must actually drop this id from the persisted layout array, not
         // just re-capture geometry -- captureLayoutFromGrid() only updates
@@ -943,8 +999,30 @@ var instruments = {
     _loadActiveLayoutIntoGrid: function()
     {
         instruments._clearGrid();
+        var overlay = document.getElementById('instruments-priming');
+        if (overlay) overlay.hidden = false;
         var defs = instruments.layouts[instruments.activeLayoutName] || [];
         for (var i = 0; i < defs.length; i++) instruments.createWidget(defs[i]);
+        // Covers an empty layout, or a fully-synchronous resolve from
+        // already-cached data -- _checkPriming() otherwise only runs from
+        // inside a widget's own subscribe callback.
+        instruments._checkPriming();
+    },
+
+    /** @brief hides #instruments-priming once startup has actually finished
+     * -- paramsCache has its first dump AND (if the fast loop is running at
+     * all) it's delivered its first tick. Keyed off that overall progress,
+     * not "every widget has real data": a single widget bound to a name
+     * that never resolves (stale/misconfigured binding, a param this
+     * firmware doesn't have) would otherwise leave this stuck forever
+     * waiting on one dead widget while everything else is fine. */
+    _checkPriming: function()
+    {
+        var overlay = document.getElementById('instruments-priming');
+        if (!overlay || overlay.hidden) return;
+        if (!paramsCache.getData()) return;
+        if (datastore.fastLoopActive && !datastore._fastLoopDelivered) return;
+        overlay.hidden = true;
     },
 
     // ------------------------------------------------------------------
@@ -1019,7 +1097,7 @@ var instruments = {
         if (!instruments.layouts[name]) return;
         instruments.activeLayoutName = name;
         instruments._loadActiveLayoutIntoGrid();
-        instruments._populateLayoutSelect();
+        instruments._updatePanelName();
         instruments._updateHashForLayout();
     },
 
@@ -1041,9 +1119,9 @@ var instruments = {
 
     newLayout: function()
     {
-        var name = prompt('New layout name:');
+        var name = prompt('New panel name:');
         if (!name) return;
-        if (instruments.layouts[name]) { alert('A layout named "' + name + '" already exists.'); return; }
+        if (instruments.layouts[name]) { alert('A panel named "' + name + '" already exists.'); return; }
         instruments.layouts[name] = [];
         instruments.saveLayouts();
         instruments.setLayout(name);
@@ -1052,44 +1130,93 @@ var instruments = {
     deleteLayout: function()
     {
         var names = Object.keys(instruments.layouts);
-        if (names.length <= 1) { alert("Can't delete the only remaining layout."); return; }
-        if (!confirm('Delete layout "' + instruments.activeLayoutName + '"? This cannot be undone.')) return;
+        if (names.length <= 1) { alert("Can't delete the only remaining panel."); return; }
+        if (!confirm('Delete panel "' + instruments.activeLayoutName + '"? This cannot be undone.')) return;
         delete instruments.layouts[instruments.activeLayoutName];
         instruments.saveLayouts();
         instruments.setLayout(Object.keys(instruments.layouts)[0]);
     },
 
-    /** @brief restores the built-in 'Vehicle' layout to a fresh copy of
+    /** @brief restores the built-in 'Vehicle' panel to a fresh copy of
      * defaultLayoutSeed and switches to it -- the in-app equivalent of
      * clearing localStorage's esp8266-instruments-layouts key by hand, and
      * the only way to actually pick up seed changes once anything has ever
      * been saved: loadLayouts() only ever consults defaultLayoutSeed when
      * localStorage has nothing saved yet, so every edit/drag/resize since
      * permanently shadows it otherwise. Only touches the 'Vehicle' entry --
-     * any other saved layout (e.g. a custom one the user built from
+     * any other saved panel (e.g. a custom one the user built from
      * scratch) is left alone. */
     resetDefaultLayout: function()
     {
-        if (!confirm('Restore the built-in "Vehicle" layout? Any customizations made to it will be lost. Other saved layouts are not affected.')) return;
+        if (!confirm('Restore the built-in "Vehicle" panel? Any customizations made to it will be lost. Other saved panels are not affected.')) return;
         instruments.layouts['Vehicle'] = JSON.parse(JSON.stringify(instruments.defaultLayoutSeed));
         instruments.saveLayouts();
-        instruments._populateLayoutSelect();
+        instruments._updatePanelName();
         instruments.setLayout('Vehicle');
     },
 
-    _populateLayoutSelect: function()
+    /** @brief keeps the read-only name next to the "Instrument Panel"
+     * header in sync -- switching itself happens via openPanelModal(). */
+    _updatePanelName: function()
     {
-        var select = document.getElementById('instrumentsLayoutSelect');
-        if (!select) return;
-        select.innerHTML = '';
+        var nameEl = document.getElementById('instrumentsPanelName');
+        if (nameEl) nameEl.textContent = instruments.activeLayoutName;
+    },
+
+    /** @brief the "Open instrument panel" button's dialog -- lists every
+     * saved panel (click to switch, closing the dialog), plus New/Delete.
+     * Rebuilt fresh on every open rather than kept in sync incrementally,
+     * same approach _openWidgetModal() already uses. */
+    openPanelModal: function()
+    {
+        modal.emptyModal('large');
+        modal.setModalHeader('large', 'Instrument panels');
+
+        var container = document.createElement('div');
+
+        var list = document.createElement('div');
+        list.className = 'instrument-panel-list';
         for (var name in instruments.layouts)
         {
-            var opt = document.createElement('option');
-            opt.value = name;
-            opt.textContent = name;
-            if (name === instruments.activeLayoutName) opt.selected = true;
-            select.appendChild(opt);
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'instrument-panel-list-item';
+            btn.textContent = name;
+            btn.classList.toggle('active', name === instruments.activeLayoutName);
+            btn.addEventListener('click', instruments._makePanelModalHandler(name));
+            list.appendChild(btn);
         }
+        container.appendChild(list);
+
+        var actionsRow = document.createElement('div');
+        actionsRow.className = 'instrument-modal-actions';
+        var newBtn = document.createElement('button');
+        newBtn.type = 'button';
+        newBtn.textContent = 'New panel';
+        newBtn.addEventListener('click', function() { instruments.newLayout(); modal.hideModal('large'); });
+        var deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.textContent = 'Delete panel';
+        deleteBtn.addEventListener('click', function() { instruments.deleteLayout(); modal.hideModal('large'); });
+        actionsRow.appendChild(newBtn);
+        actionsRow.appendChild(deleteBtn);
+        container.appendChild(actionsRow);
+
+        document.getElementById('large-modal-content').appendChild(container);
+        // Same scoped dark-theme override _openWidgetModal() uses -- see its
+        // own comment (and instruments.css's) for why.
+        document.getElementById('large-modal-overlay').classList.add('instrument-modal-theme');
+        modal.showModal('large');
+    },
+
+    /** @brief closure factory for openPanelModal()'s per-button click
+     * handler -- a plain inline closure inside that function's loop would
+     * capture the loop's own `name` variable by reference, not by value
+     * (var, not let), so every button would end up bound to whatever name
+     * was left in scope after the loop finished rather than its own. */
+    _makePanelModalHandler: function(name)
+    {
+        return function() { instruments.setLayout(name); modal.hideModal('large'); };
     },
 
     // ------------------------------------------------------------------
@@ -1108,7 +1235,7 @@ var instruments = {
         if (btn)
         {
             btn.classList.toggle('active', enabled);
-            btn.lastChild.textContent = enabled ? 'Done editing' : 'Edit layout';
+            btn.lastChild.textContent = enabled ? 'Done editing' : 'Edit panel';
         }
     },
 
@@ -1119,12 +1246,16 @@ var instruments = {
     // short-confirmation use elsewhere in the codebase)
     // ------------------------------------------------------------------
 
-    addWidget: function()
+    /** @brief opens the Add/Edit Instrument modal.
+     * @param existingDef the widget being edited (pre-fills every field,
+     *                     "Save" replaces it in place, same id/position),
+     *                     or null/undefined to add a new one. */
+    _openWidgetModal: function(existingDef)
     {
         if (!instruments.editMode) instruments.setEditMode(true);
 
         modal.emptyModal('large');
-        modal.setModalHeader('large', 'Add instrument');
+        modal.setModalHeader('large', existingDef ? 'Edit instrument' : 'Add instrument');
 
         var container = document.createElement('div');
 
@@ -1133,6 +1264,10 @@ var instruments = {
         var paramSelect = document.createElement('select');
         paramSelect.id = 'instrumentsAddParam';
         var names = Object.keys(paramsCache.getData() || {}).sort();
+        // Editing a widget bound to a name the connected device no longer
+        // reports (stale/misconfigured binding) -- keep it selectable
+        // instead of silently snapping to whatever option is first.
+        if (existingDef && names.indexOf(existingDef.params.name) === -1) names.unshift(existingDef.params.name);
         for (var i = 0; i < names.length; i++)
         {
             var opt = document.createElement('option');
@@ -1140,6 +1275,7 @@ var instruments = {
             opt.textContent = names[i];
             paramSelect.appendChild(opt);
         }
+        if (existingDef) paramSelect.value = existingDef.params.name;
         container.appendChild(paramLabel);
         container.appendChild(paramSelect);
         container.appendChild(document.createElement('br'));
@@ -1153,6 +1289,7 @@ var instruments = {
         titleInput.type = 'text';
         titleInput.id = 'instrumentsAddTitle';
         titleInput.placeholder = paramSelect.value || '';
+        if (existingDef && existingDef.title) titleInput.value = existingDef.title;
         container.appendChild(titleLabel);
         container.appendChild(titleInput);
         container.appendChild(document.createElement('br'));
@@ -1168,6 +1305,7 @@ var instruments = {
             topt.textContent = instruments.renderers[type].label || type;
             typeSelect.appendChild(topt);
         }
+        if (existingDef) typeSelect.value = existingDef.type;
         container.appendChild(typeLabel);
         container.appendChild(typeSelect);
         container.appendChild(document.createElement('br'));
@@ -1204,7 +1342,7 @@ var instruments = {
         // renderer type changes, driven entirely by that renderer's own
         // configFields declaration (instruments-renderers.js) rather than a
         // hardcoded per-type form, so a future renderer just needs to
-        // declare configFields to get a working "Add widget" form for free.
+        // declare configFields to get a working "Add instrument" form for free.
         var fieldsContainer = document.createElement('div');
         fieldsContainer.id = 'instrumentsAddFields';
         container.appendChild(fieldsContainer);
@@ -1237,6 +1375,14 @@ var instruments = {
                     input = document.createElement('input');
                     input.type = field.type === 'number' ? 'number' : 'text';
                 }
+                // Only pre-filled when the widget being edited is still the
+                // same renderer type -- switching type mid-edit (like the
+                // add flow) has no existing values for a different
+                // renderer's fields.
+                if (existingDef && existingDef.type === typeSelect.value && existingDef.params && existingDef.params[field.key] !== undefined)
+                {
+                    input.value = existingDef.params[field.key];
+                }
                 fieldInputs[field.key] = input;
                 fieldsContainer.appendChild(flabel);
                 fieldsContainer.appendChild(input);
@@ -1260,13 +1406,25 @@ var instruments = {
         };
         paramSelect.addEventListener('change', syncTypeToParam);
         typeSelect.addEventListener('change', function() { rebuildFields(); syncSizeToType(); });
-        if (names.length) syncTypeToParam();
+
+        if (existingDef)
+        {
+            // Don't re-suggest type/size from the param the way a fresh Add
+            // does -- this widget's type/size were already a deliberate
+            // choice. Just build the config fields against the now-correct
+            // paramSelect/typeSelect values and apply this widget's own
+            // saved size.
+            rebuildFields();
+            widthInput.value = existingDef.w;
+            heightInput.value = existingDef.h;
+        }
+        else if (names.length) syncTypeToParam();
         else { rebuildFields(); syncSizeToType(); }
 
-        var createBtn = document.createElement('button');
-        createBtn.type = 'button';
-        createBtn.textContent = 'Add';
-        createBtn.addEventListener('click', function() {
+        var submitBtn = document.createElement('button');
+        submitBtn.type = 'button';
+        submitBtn.textContent = existingDef ? 'Save' : 'Add';
+        submitBtn.addEventListener('click', function() {
             if (!paramSelect.value) return;
 
             // try/finally -- a thrown error partway through would otherwise
@@ -1284,7 +1442,6 @@ var instruments = {
                 // garbage size GridStack would have to cope with.
                 var w = Math.max(1, parseInt(widthInput.value, 10) || defaultSize.w);
                 var h = Math.max(1, parseInt(heightInput.value, 10) || defaultSize.h);
-                var id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
                 var params = { name: paramSelect.value };
                 for (var key in fieldInputs)
                 {
@@ -1292,18 +1449,41 @@ var instruments = {
                     if (val === '') continue;
                     params[key] = fieldInputs[key].tagName === 'INPUT' && fieldInputs[key].type === 'number' ? Number(val) : val;
                 }
-                var def = { id: id, type: type, w: w, h: h, params: params };
-                if (titleInput.value.trim()) def.title = titleInput.value.trim();
 
-                instruments.createWidget(def);
-                var defs = instruments.layouts[instruments.activeLayoutName];
-                defs.push(def);
+                var def, defs;
+                if (existingDef)
+                {
+                    // Same id (and x/y, if GridStack had placed it) so this
+                    // reappears in the same cell instead of landing at the
+                    // end of the grid.
+                    def = { id: existingDef.id, type: type, w: w, h: h, params: params };
+                    if (existingDef.x !== undefined) def.x = existingDef.x;
+                    if (existingDef.y !== undefined) def.y = existingDef.y;
+                    if (titleInput.value.trim()) def.title = titleInput.value.trim();
+
+                    instruments._teardownWidget(existingDef.id);
+                    instruments.createWidget(def);
+                    defs = instruments.layouts[instruments.activeLayoutName];
+                    var idx = -1;
+                    for (var di = 0; di < defs.length; di++) if (defs[di].id === existingDef.id) { idx = di; break; }
+                    if (idx !== -1) defs[idx] = def; else defs.push(def);
+                }
+                else
+                {
+                    var id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+                    def = { id: id, type: type, w: w, h: h, params: params };
+                    if (titleInput.value.trim()) def.title = titleInput.value.trim();
+
+                    instruments.createWidget(def);
+                    defs = instruments.layouts[instruments.activeLayoutName];
+                    defs.push(def);
+                }
                 instruments.captureLayoutFromGrid();
             }
             catch (e)
             {
-                console.error('[instruments] failed to add widget:', e);
-                alert('Could not add that widget -- see the browser console for details.');
+                console.error('[instruments] failed to save instrument:', e);
+                alert('Could not save that instrument -- see the browser console for details.');
             }
             finally
             {
@@ -1321,7 +1501,7 @@ var instruments = {
         // claim a full line on its own as plain siblings.
         var actionsRow = document.createElement('div');
         actionsRow.className = 'instrument-modal-actions';
-        actionsRow.appendChild(createBtn);
+        actionsRow.appendChild(submitBtn);
         actionsRow.appendChild(cancelBtn);
         container.appendChild(actionsRow);
 
@@ -1334,5 +1514,16 @@ var instruments = {
         // later, unrelated large-modal use elsewhere in the app.
         document.getElementById('large-modal-overlay').classList.add('instrument-modal-theme');
         modal.showModal('large');
+    },
+
+    addWidget: function()
+    {
+        instruments._openWidgetModal(null);
+    },
+
+    editWidget: function(id)
+    {
+        var w = instruments.widgets[id];
+        if (w) instruments._openWidgetModal(w.def);
     }
 };

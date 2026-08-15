@@ -26,7 +26,13 @@
 // vary across openinverter targets (stm32-sine/FOC, Zombieverter, etc.).
 var instrumentHints = [
     // tmpm/tmphs use "tmp", not "temp" -- a plain /temp/i never matches them.
-    { pattern: /te?mp/i,                         semantic: 'temperature',  defaults: { suggestedRenderer: 'gauge', unitFallback: '°C' } },
+    // minFallback:0 -- a real, meaningful floor (nothing dangerous happens on
+    // the cold side the way it does near the real derate ceiling), so there's
+    // no need for describeParam()'s value-relative auto-range guess here --
+    // confirmed live as producing a misleading "Healthy range" tooltip (a
+    // fabricated ~40 degrees at the low end, next to a real device-configured
+    // number at the high end).
+    { pattern: /te?mp/i,                         semantic: 'temperature',  defaults: { suggestedRenderer: 'gauge', unitFallback: '°C', minFallback: 0 } },
     // minFallback:0 -- Encoder::GetSpeed() (stm32-sine) returns an unsigned
     // magnitude; direction is a separate param (dir/seldir).
     { pattern: /^(speed|rpm)/i,                  semantic: 'speed',        defaults: { suggestedRenderer: 'gauge', unitFallback: 'rpm', minFallback: 0 } },
@@ -119,10 +125,14 @@ var rangeCompanionParams = {
     idc:    { min: 'idcmin', max: 'idcmax' },
     // udc's floor has no hard-limit param the way udclim is a confirmed hard
     // ceiling (udcmin is a warning threshold, not a shutdown one). minScale
-    // is a pragmatic compromise -- half of udcmin, not udcmin itself -- so
-    // the gauge isn't mostly dead space below where the pack normally sits,
-    // while still keeping headroom to show a real undervoltage fault.
-    udc:    { min: 'udcmin', minScale: 0.5, max: 'udclim' },
+    // gives some headroom below udcmin to show a real undervoltage fault
+    // dipping under it, without pinning at the very bottom immediately --
+    // 0.5 (half of udcmin) was too generous a margin, though: for a ~300V
+    // pack that's a 150V-tall danger band manufactured by this UI heuristic
+    // alone, not by anything the firmware reports, and it visually dwarfed
+    // the real udcmin-udcmax safe window. 0.85 keeps the same headroom idea
+    // at a proportionate size.
+    udc:    { min: 'udcmin', minScale: 0.85, max: 'udclim' },
     tmpm:   { max: 'tmpmmax' },
     tmphs:  { max: 'tmphsmax' },
     potnom: { min: 'throtmin', max: 'throtmax' },
@@ -146,6 +156,20 @@ var safeZoneCompanionParams = {
     udc: { min: 'udcmin', max: 'udcmax' }
 };
 
+// Fallback {safeMin, safeMax} for a semantic when there's no firmware
+// companion (safeZoneCompanionParams above) and no per-widget override
+// (def.params.safeMin/safeMax -- see the Value renderer's configFields).
+// Only auxvoltage needs this: uaux has no firmware-exposed threshold of any
+// kind (checked -- no uauxmin/max param, no status/fault bit for it
+// either), so unlike temperature/speed (which at least have a real
+// derate/rev-limit ceiling to anchor to) there's nothing device-reported to
+// fall back to at all. 12.0-14.4V is a generic healthy resting-to-charging
+// range for a 12V lead-acid pack, not read from the connected device --
+// override per-widget if a specific installation's real range differs.
+var semanticSafeZoneDefaults = {
+    auxvoltage: { safeMin: 12.0, safeMax: 14.4 }
+};
+
 // Per-semantic accent color + highlight-zone thresholds for the gauge-family
 // renderers -- see instruments.styleFor(). Zones are fractions of the
 // widget's own [min,max], not absolute values, since real ranges vary per
@@ -156,13 +180,29 @@ var safeZoneCompanionParams = {
 // widget's text the same way a gauge's highlight arc does visually;
 // gauge-family renderers ignore it (they already show the zone via color).
 var semanticStyles = {
-    temperature:   { accent: '#ff8a3d', zones: [[0, 0.7, 'rgba(31,191,117,.25)', 'safe'], [0.7, 0.9, 'rgba(255,180,0,.3)', 'warning'], [0.9, 1, 'rgba(255,59,59,.35)', 'danger']] },
-    speed:         { accent: '#00e5ff', zones: [[0, 0.75, 'rgba(31,191,117,.25)', 'safe'], [0.75, 0.92, 'rgba(255,180,0,.3)', 'warning'], [0.92, 1, 'rgba(255,59,59,.35)', 'danger']] },
-    percentage:    { accent: '#00e5ff', zones: [[0, 0.15, 'rgba(255,59,59,.3)', 'danger'], [0.15, 1, 'rgba(31,191,117,.2)', 'safe']] },
-    // Low is the realistic failure mode for a 12V aux/accessory battery
-    // (drain), not high -- zones are weighted accordingly rather than
-    // mirroring temperature/speed's "danger at the top" shape.
-    auxvoltage:    { accent: '#00e5ff', zones: [[0, 0.3, 'rgba(255,59,59,.3)', 'danger'], [0.3, 0.5, 'rgba(255,180,0,.3)', 'warning'], [0.5, 1, 'rgba(31,191,117,.2)', 'safe']] },
+    // 2 zones, not 3: tmpm/tmphs's own max IS a real firmware number
+    // (tmpmmax/tmphsmax -- "temperature at which power is fully derated to
+    // zero", a hard ceiling), so there's a real threshold to anchor danger
+    // to. There's no equivalent second, lower "warning" number the firmware
+    // reports -- a middle amber tier would just be us inventing a second
+    // fabricated split on top of the one already-somewhat-arbitrary 90%
+    // margin below the real ceiling.
+    temperature:   { accent: '#ff8a3d', zones: [[0, 0.9, 'rgba(31,191,117,.25)', 'safe'], [0.9, 1, 'rgba(255,59,59,.35)', 'danger']] },
+    // 2 zones, same reasoning as temperature above: the widget's own max is
+    // a real firmware number (fmax -- "at this frequency, rev limiting
+    // kicks in"), but there's no second firmware-reported number to anchor
+    // a separate warning tier to.
+    speed:         { accent: '#00e5ff', zones: [[0, 0.92, 'rgba(31,191,117,.25)', 'safe'], [0.92, 1, 'rgba(255,59,59,.35)', 'danger']] },
+    // No firmware-backed threshold at all for either of these (SOC usually
+    // isn't even a native stm32-sine value -- typically CAN-mapped in from
+    // an external BMS) -- zones:null here on purpose, matching
+    // bidirectional/default below. instruments._withEffectiveSafeZone()'s
+    // per-widget safeMin/safeMax override (Centered-Bar/Value's
+    // configFields) is the only way either gets zone coloring now, rather
+    // than a fixed guess applied to every install regardless of their real
+    // pack/battery.
+    percentage:    { accent: '#00e5ff', zones: null },
+    auxvoltage:    { accent: '#00e5ff', zones: null },
     bidirectional: { accent: '#ffb400', zones: null },
     default:       { accent: '#00e5ff', zones: null }
 };
@@ -212,5 +252,13 @@ var hints = {
     safeZoneParamsFor: function(name)
     {
         return safeZoneCompanionParams[name] || {};
+    },
+
+    /** @brief {safeMin, safeMax} fallback for a semantic with no firmware
+     * companion of its own -- see semanticSafeZoneDefaults above. null if
+     * this semantic has nothing to fall back to. */
+    safeZoneDefaultFor: function(semantic)
+    {
+        return semanticSafeZoneDefaults[semantic] || null;
     }
 };

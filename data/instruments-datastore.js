@@ -145,6 +145,7 @@ var datastore = {
     onSlowPollTick: function()
     {
         datastore._pauseAmbientIfReady();
+        if (datastore.fastLoopActive && !datastore._fastLoopStarted) datastore._runFastLoop();
 
         for (var name in datastore.subscribers)
         {
@@ -160,6 +161,8 @@ var datastore = {
     {
         if (datastore.fastLoopActive) return;
         datastore.fastLoopActive = true;
+        datastore._fastLoopStarted = false;
+        datastore._fastLoopDelivered = false;
         datastore._pauseAmbientIfReady();
         datastore._runFastLoop();
     },
@@ -169,6 +172,9 @@ var datastore = {
     // longer unconditional at fast-loop start.
     _ambientPaused: false,
 
+    _fastLoopStarted: false, // true once _runFastLoop() has actually issued a request -- see its own readiness gate
+    _fastLoopDelivered: false, // true once this loop's first full tick has actually applied results -- see instruments.js's _checkPriming()
+
     /** @brief pauses the ambient poll once (and only once) paramsCache
      * actually has real data -- not unconditional at fast-loop start, since
      * every enum-driven widget (Opmode, Status, telltale polarity via
@@ -177,10 +183,9 @@ var datastore = {
      * strand every widget on raw/wrong data for as long as Instruments
      * stayed open. Called from both startFastLoop() (paramsCache may
      * already be populated, e.g. arriving from another tab) and
-     * onSlowPollTick() (the moment ambient itself catches paramsCache up).
-     * Both loops briefly overlapping during this bootstrap window is a
-     * deliberate tradeoff -- the ESP8266 queues their requests sequentially
-     * either way, so the only cost is one extra request's latency, once. */
+     * onSlowPollTick() (the moment ambient itself catches paramsCache up,
+     * which is also what lets _runFastLoop() itself finally proceed --
+     * see its own readiness gate). */
     _pauseAmbientIfReady: function()
     {
         if (datastore._ambientPaused || !datastore.fastLoopActive) return;
@@ -194,6 +199,13 @@ var datastore = {
     {
         if (!datastore.fastLoopActive) return;
         datastore.fastLoopActive = false;
+        datastore._fastLoopStarted = false;
+        // Mirrors cancelPending()'s reasoning in the other direction: don't
+        // leave a still-in-flight request blocking the ambient poll's
+        // resumed one behind it. Verb-only match is safe since Plot/
+        // favorites-live can't be active at the same time as this (openPage()'s
+        // tab guards).
+        inverter._cancelMatching(function(cmd) { return cmd.indexOf('stream ') === 0 || cmd.indexOf('get ') === 0; });
         if (datastore._ambientPaused)
         {
             datastore._ambientPaused = false;
@@ -223,11 +235,17 @@ var datastore = {
             return;
         }
 
+        // Wait for the ambient poll's first "json" instead of racing it for
+        // the shared queue on cold start -- onSlowPollTick() re-kicks this
+        // once it lands.
+        var data = paramsCache.getData();
+        if (!data) return;
+        datastore._fastLoopStarted = true;
+
         // Skip names the slow-poll dump already confirms don't exist at all
         // (a typo'd/stale binding), plus anything already _fastExcluded
         // (exists, but never comes back via "stream" for some firmware-
         // specific reason -- only learnable empirically, hence the counter).
-        var data = paramsCache.getData();
         var names = allNames.filter(function(n) {
             return !datastore._fastExcluded[n] && (!data || data[n] !== undefined);
         });
@@ -380,6 +398,7 @@ var datastore = {
      * never re-fetched after that. */
     _applyFastResults: function(merged, uptimeIsExtra, companionNames)
     {
+        datastore._fastLoopDelivered = true;
         for (var name in merged)
         {
             if (name === 'uptime' && uptimeIsExtra)

@@ -76,45 +76,32 @@ var ui = {
 	// undefined is falsy and takes the same branch as false, but that relied on
 	// coincidence rather than saying what's actually true on page load.
 	navbarIsBig: true,
+	navbarStorageKey: 'esp8266-navbar-compact',
 
-	shrinkNavbar: function() {
-		document.getElementById("navbar").style.width = "60px";
-		var cw = document.getElementById("content-wrapper");
-		cw.style.left = "60px";
-		cw.style.width = "calc(100% - 60px)";
-		var logo = document.getElementById("logo");
-		logo.style.width = "60px";
-		logo.style.height = "50px";
-		// hide toggles, version box
-		var itemsToHideOnSmallScreen = document.getElementsByClassName("small-screen-hide");
-		for ( let i = 0; i < itemsToHideOnSmallScreen.length; i++ ) {
-			itemsToHideOnSmallScreen[i].hidden = true;
-		}
+	// Toggles #content.ui-compact -- see its rules in style.css for what that drives.
+	applyNavbarState: function(isBig) {
+		document.getElementById("content").classList.toggle("ui-compact", !isBig);
+		ui.navbarIsBig = isBig;
 	},
 
-	growNavbar: function() {
-		document.getElementById("navbar").style.width = "180px";
-		var cw = document.getElementById("content-wrapper");
-		cw.style.left = "180px";
-		cw.style.width = "calc(100% - 180px)";
-		var logo = document.getElementById("logo");
-		logo.style.width = "180px";
-		logo.style.height = "100px";
-		// show toggles, version box
-		var itemsToShowOnBigScreen = document.getElementsByClassName("small-screen-hide");
-		for ( let i = 0; i < itemsToShowOnBigScreen.length; i++ ) {
-			itemsToShowOnBigScreen[i].hidden = false;
-		}
+	// Falls back to compact on phone-class devices if there's no saved
+	// preference yet. Uses the device's short axis (screen.width/height,
+	// not the current viewport width) since that stays constant across
+	// rotation -- a landscape phone can be wider than a portrait tablet, so
+	// viewport width alone can't tell them apart (confirmed live: iPhone
+	// Chrome landscape was wide enough to default to the full 180px nav,
+	// same as an iPad).
+	initNavbarState: function() {
+		var stored = localStorage.getItem(ui.navbarStorageKey);
+		var shortAxis = Math.min(window.screen.width, window.screen.height);
+		var isBig = stored !== null ? stored === '1' : shortAxis > 500;
+		ui.applyNavbarState(isBig);
 	},
-	
+
 	toggleNavbar: function() {
-		if ( ui.navbarIsBig ) {
-			ui.shrinkNavbar();
-			ui.navbarIsBig = false;
-		} else {
-			ui.growNavbar();
-			ui.navbarIsBig = true;
-		}
+		var isBig = !ui.navbarIsBig;
+		ui.applyNavbarState(isBig);
+		localStorage.setItem(ui.navbarStorageKey, isBig ? '1' : '0');
 	},
 
 	/** @brief inject a <script> tag once, deferring the (often large) file load until it's actually needed */
@@ -428,7 +415,11 @@ var ui = {
 		// without either needing to check the other's state (see their own
 		// comments): you can't reach one's "start" control without having already
 		// left, and thus stopped, the other.
-		if (previousTabName === 'plot' && pageName !== 'plot' && typeof plot !== 'undefined' && !plot.stop) {
+		// Unconditional (not gated on !plot.stop): pausing already sets
+		// plot.stop = true without releasing the auto-reload pause or re-showing
+		// its toggle -- only stopPlot() does that, and it's a safe no-op if
+		// nothing was ever started.
+		if (previousTabName === 'plot' && pageName !== 'plot' && typeof plot !== 'undefined') {
 			plot.stopPlot();
 		}
 		if (previousTabName === 'spotvalues' && pageName !== 'spotvalues' && ui.favoritesLiveActive) {
@@ -474,16 +465,12 @@ var ui = {
 
 		ui.initLazyTabContent(pageName);
 
+		// Class, not inline style, so this composes with #content.ui-compact's
+		// own .main-right rule instead of permanently overriding it.
 		var mainRights = document.getElementsByClassName("main-right");
-		if ( pageName == "spotvalues" ) {
-			for ( i = 0; i < mainRights.length; i++ ) {
-				mainRights[i].style.display = "none";
-			}
-	    } else {
-			for ( i = 0; i < mainRights.length; i++ ) {
-				mainRights[i].style.display = "block";
-			}
-	    }
+		for ( i = 0; i < mainRights.length; i++ ) {
+			mainRights[i].classList.toggle("main-right-empty", pageName === "spotvalues");
+		}
 
 		// If auto-reload is on, the recurring loop already keeps every tab's data
 		// current within one refresh interval regardless of which tab is active --
@@ -502,6 +489,8 @@ var ui = {
 	/** @brief excutes when page finished loading. Creates tables and chart */
 	onLoad: function()
 	{
+		ui.initNavbarState(); // first, so there's no flash of full-width layout
+
 		// Set up listener to execute commands when enter is pressed (dashboard, command box)
 		var commandinput = document.getElementById('commandinput');
 		commandinput.addEventListener("keyup", function(event)

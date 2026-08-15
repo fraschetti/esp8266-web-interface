@@ -21,14 +21,14 @@
  *
 -->
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<!-- Without this, mobile browsers lay the page out at a phantom ~980px
+     desktop width and scale it down -- @media rules never see the real
+     device width. -->
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Huebner Inverter Management Console</title>
-<!-- Covers the raw/unstyled page (data-src attributes still unresolved,
-     style.css not yet loaded) until assetloader.js finishes resolving every
-     data-src/data-href element and kicks off their real fetches -- see that
-     file's own closing block for where this gets removed. Deliberately
-     inline, not in style.css: it has to render correctly before any
-     external stylesheet has loaded, since that's exactly the gap it's
-     covering. -->
+<!-- Covers the raw/unstyled page until assetloader.js's 'load' listener
+     removes it. Inline, not in style.css, since it must render before any
+     stylesheet has loaded. -->
 <style>
 #boot-overlay {
     position: fixed;
@@ -42,6 +42,12 @@
     gap: 12px;
     font-family: sans-serif;
     color: #555;
+    transition: opacity 0.25s ease;
+}
+/* Fade-out state, toggled by assetloader.js. */
+#boot-overlay.boot-overlay-hidden {
+    opacity: 0;
+    pointer-events: none;
 }
 #boot-overlay img {
     width: 32px;
@@ -482,7 +488,9 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 
 					<div class="main-left">
 						<h2 id="plot">Plot</h2>
-						<canvas id="canvas" width="100%" height=40></canvas>
+						<div class="chart-container">
+							<canvas id="canvas"></canvas>
+						</div>
 						<p>
 						<p>Copyright 2018 Johannes Huebner dev@johanneshuebner.com</p>
 						<p>Charting by <a href="http://chartjs.org/" target="_blank">chart.js</a></p>
@@ -494,28 +502,40 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 				<div id="instruments" class="tabdiv main-content">
 
 					<div class="main-right">
-						<h3 class="underline">Actions</h3>
+						<h3 class="underline">Panel</h3>
+						<!-- One button, one dialog -- a per-item list rendered directly in
+						     this column ran into real contrast bugs (an inactive item's
+						     button text came out unreadable against this column's
+						     background until hovered) and still wasn't an obviously
+						     clickable control. Reuses the same modal Add/Edit Instrument
+						     already uses, including switching/creating/deleting -- see
+						     instruments.openPanelModal(). -->
+						<button onclick="instruments.openPanelModal()">
+							<img class="buttonimg" data-src="/icon-save.svg">Open instrument panel</button>
 
+						<h3 class="underline">Instruments</h3>
 						<button onclick="instruments.setEditMode(!instruments.editMode)" id="instrumentsEditButton">
-							<img class="buttonimg" data-src="/icon-arrange.svg">Edit layout</button>
-
+							<img class="buttonimg" data-src="/icon-arrange.svg">Edit panel</button>
 						<button onclick="instruments.addWidget()">
-							<img class="buttonimg" data-src="/icon-plus-circle.svg">Add widget</button>
+							<img class="buttonimg" data-src="/icon-plus-circle.svg">Add instrument</button>
 
-						<h3 class="underline">Layout</h3>
-						<label for="instrumentsLayoutSelect">Active layout</label>
-						<select id="instrumentsLayoutSelect" onchange="instruments.setLayout(this.value)"></select>
-						<button onclick="instruments.newLayout()">
-							<img class="buttonimg" data-src="/icon-save.svg">New layout</button>
-						<button onclick="instruments.deleteLayout()">
-							<img class="buttonimg" data-src="/icon-trash-2.svg">Delete layout</button>
-						<button onclick="instruments.resetDefaultLayout()">
-							<img class="buttonimg" data-src="/icon-rotate-ccw.svg">Reset default layout</button>
+						<!-- Only 'Vehicle' actually has a factory default to restore today,
+						     but named generically (not "...Vehicle panel") since the action
+						     is really "restore every built-in panel back to its shipped
+						     state" -- there's just the one right now. -->
+						<button onclick="instruments.resetDefaultLayout()" class="instrument-subtle-action">
+							<img class="buttonimg" data-src="/icon-rotate-ccw.svg">Restore built-in panels</button>
 					</div>
 
 					<div class="main-left">
-						<h2>Instrument Panel</h2>
-						<div id="instruments-grid" class="grid-stack"></div>
+						<div class="instrument-panel-header">
+							<h2>Instrument Panel</h2>
+							<span id="instrumentsPanelName" class="instrument-panel-name"></span>
+						</div>
+						<div class="instruments-grid-wrap">
+							<div id="instruments-grid" class="grid-stack"></div>
+							<div id="instruments-priming" class="instruments-priming-overlay" hidden>Loading live data&hellip;</div>
+						</div>
 					</div>
 				</div>
 				<!-- END INSTRUMENTS -->

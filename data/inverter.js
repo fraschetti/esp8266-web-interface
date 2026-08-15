@@ -210,26 +210,14 @@ var inverter = {
 		xmlhttp.send();
 	},
 
-	/** @brief discard the ambient poll's own not-yet-started queued command,
-	 * and abort it if it's the one currently in flight -- without invoking its
-	 * replyFunc, so a discarded command can't still trip a retry-then-error-bar
-	 * path for a poll nobody's waiting on anymore. For a caller
-	 * (pauseAutoReload) about to hand the inverter's undivided attention to a
-	 * fast poller.
-	 *
-	 * Scoped to "json"/"json hidden" -- the only two commands the ambient poll
-	 * itself ever sends -- rather than wiping the whole shared queue. An
-	 * unconditional wipe here was a real bug: another caller's own
-	 * legitimately-queued request (e.g. the Instruments fast loop's first
-	 * "stream", queued behind an in-flight ambient "json") could get discarded
-	 * by this running moments later, with nothing left to ever redispatch or
-	 * retry it. */
-	cancelPending: function()
+	/** @brief discard queued/in-flight commands matching `matches(cmd)`
+	 * (without invoking their replyFunc), then re-pump the queue. */
+	_cancelMatching: function(matches)
 	{
 		inverter._requestQueue = inverter._requestQueue.filter(function(item) {
-			return item.cmd !== 'json' && item.cmd !== 'json hidden';
+			return !matches(item.cmd);
 		});
-		if (inverter._activeXhr && (inverter._activeCmd === 'json' || inverter._activeCmd === 'json hidden'))
+		if (inverter._activeXhr && matches(inverter._activeCmd))
 		{
 			var xhr = inverter._activeXhr;
 			inverter._activeXhr = null;
@@ -238,6 +226,14 @@ var inverter = {
 			xhr.abort();
 			inverter._pump();
 		}
+	},
+
+	/** @brief cancels the ambient poll's own "json"/"json hidden" commands --
+	 * for a caller (pauseAutoReload) about to hand the inverter's undivided
+	 * attention to a fast poller. */
+	cancelPending: function()
+	{
+		inverter._cancelMatching(function(cmd) { return cmd === 'json' || cmd === 'json hidden'; });
 	},
 
 	/** @brief get the params from the inverter */

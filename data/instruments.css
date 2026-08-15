@@ -58,7 +58,6 @@
 
 #instruments.tabdiv {
     background: radial-gradient(ellipse at 50% -20%, #0e1c26 0%, var(--instrument-bg-deepest) 65%);
-    border-radius: 10px;
     padding: 10px;
 }
 
@@ -71,6 +70,24 @@
 
 .grid-stack {
     background: transparent;
+}
+
+.instruments-grid-wrap {
+    position: relative;
+}
+
+.instruments-priming-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 8, 12, .55);
+    color: var(--instrument-text);
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    z-index: 20;
+    pointer-events: none; /* don't block clicks on widgets that already rendered underneath */
 }
 
 /* Widget chrome -- fills GridStack's own .grid-stack-item-content */
@@ -133,11 +150,10 @@
     overflow: hidden;
 }
 
-.instrument-widget-remove {
+.instrument-widget-remove, .instrument-widget-edit {
     display: none;
     position: absolute;
     top: 4px;
-    right: 4px;
     width: 20px;
     height: 20px;
     line-height: 18px;
@@ -145,12 +161,19 @@
     border-radius: 4px;
     border: 1px solid var(--instrument-border);
     background: var(--instrument-bg-end);
-    color: var(--instrument-danger);
     font-size: 13px;
     cursor: pointer;
     z-index: 5;
 }
-.instruments-edit-mode .instrument-widget-remove {
+.instrument-widget-remove {
+    right: 4px;
+    color: var(--instrument-danger);
+}
+.instrument-widget-edit {
+    right: 28px;
+    color: var(--instrument-text);
+}
+.instruments-edit-mode .instrument-widget-remove, .instruments-edit-mode .instrument-widget-edit {
     display: block;
 }
 
@@ -254,11 +277,11 @@
    _zoneSeverity() and instruments-hints.js's semanticStyles) -- e.g. a 12V
    aux reading stays plain cyan at a healthy voltage and only escalates once
    it's actually low. */
-.instrument-value.zone-warning {
+.instrument-value.zone-warning, .instrument-centerbar-value.zone-warning {
     color: var(--instrument-warning);
     text-shadow: 0 0 10px rgba(255, 180, 0, .5);
 }
-.instrument-value.zone-danger {
+.instrument-value.zone-danger, .instrument-centerbar-value.zone-danger {
     color: var(--instrument-danger);
     text-shadow: 0 0 14px rgba(255, 59, 59, .75);
     animation: instrument-fault-pulse 1s infinite;
@@ -434,20 +457,67 @@
     background: var(--instrument-accent) !important;
     color: var(--instrument-bg-deepest) !important;
 }
-#instrumentsLayoutSelect {
-    /* style.css's base `select` rule has margin:5px on every side, but
-       `button` explicitly zeroes its left margin (margin:5px 5px 5px 0px)
-       -- that mismatch alone was enough to visibly offset this select to
-       the right of the "New layout"/"Delete layout" buttons and the
-       "Layout" heading's own rule above it, none of which share that extra
-       5px on the left. box-sizing:border-box makes width:100% include this
-       element's own border+padding instead of adding on top of it, so it
-       lines up with everything else in this column at the same 100% width
-       instead of overflowing past it. */
+/* Restore-built-in-panels is a rarely-needed recovery action, not a normal
+   part of building/editing a panel -- muted, and last in the column, so it
+   doesn't compete for attention with the actions most visits actually use.
+   Plain in-flow placement rather than pinned to the visual bottom of the
+   column (tried via a flex-column + margin-top:auto, twice) -- that
+   depended on this column's real height exactly matching 100vh, which
+   didn't hold in practice and left it rendering below the visible area
+   with no way to scroll to it. */
+.instrument-subtle-action {
+    font-size: 85%;
+    opacity: 0.65;
+}
+.instrument-subtle-action:hover {
+    opacity: 1;
+}
+.instrument-panel-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+}
+.instrument-panel-header h2 {
+    margin: 0;
+}
+/* Read-only -- switching happens via instruments.openPanelModal() (Actions
+   column). Same muted color/uppercase/letter-spacing as the h2 it sits next
+   to, so it reads as part of the same label, not a second, competing one. */
+.instrument-panel-name {
+    color: var(--instrument-muted);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    font-size: 14px;
+}
+/* Every saved panel listed directly (not a dropdown) inside
+   openPanelModal()'s dialog -- same "vertical list, one highlighted" model
+   as the app's own left nav. Lives inside .instrument-modal-theme (dark),
+   so color is set explicitly on the base state, not just .active -- an
+   inactive item previously inherited plain button{color:black} against
+   this dark background and was unreadable until hovered. */
+.instrument-panel-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 12px;
+}
+.instrument-panel-list-item {
     display: block;
-    box-sizing: border-box;
     width: 100%;
-    margin: 5px 5px 5px 0px;
+    text-align: left;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 5px 8px;
+    cursor: pointer;
+    color: var(--instrument-text);
+}
+.instrument-panel-list-item.active {
+    background: var(--instrument-accent);
+    color: var(--instrument-bg-deepest);
+    font-weight: bold;
 }
 /* Instruments' "large" modal usage (Add instrument -- the only app-modal-
  * based dialog Instruments currently has) -- #large-modal-overlay/container
@@ -515,11 +585,4 @@
 }
 .instrument-modal-theme .modal-content .instrument-modal-size-row input {
     width: 50%;
-}
-
-label[for="instrumentsLayoutSelect"] {
-    display: block;
-    margin: 5px 0 2px 0;
-    font-size: 90%;
-    color: #666;
 }

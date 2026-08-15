@@ -188,14 +188,31 @@ void bumpCacheVersion(){
 // same trick for.
 void handleAssetLoader(){
   server.client().setNoDelay(1);
+
+  // Must always be checked against the current version -- it's the one file
+  // that always has to reflect it, same reasoning as .cache-version itself --
+  // but "always checked" isn't "always re-sent in full": .cache-version's own
+  // value is already the right validator (no per-file hashing needed, and
+  // it's exactly what this substitutes into itself below), so a client that
+  // already has the current version gets a bare 304 instead of paying for
+  // the full body again. Cache-Control is "no-cache" (revalidate every use),
+  // not "no-store" (never keep a copy at all) -- no-store would give the
+  // client nothing to send an If-None-Match for next time, defeating this
+  // entirely.
+  String version = readCacheVersion();
+  String etag = "\"" + version + "\"";
+  server.sendHeader("Cache-Control", "no-cache");
+  server.sendHeader("ETag", etag);
+  if(server.header("If-None-Match") == etag){
+    server.send(304, "application/javascript", "");
+    return;
+  }
+
   File file = SPIFFS.open("/assetloader.js", "r");
   if(!file) {server.send(404, "text/plain", "FileNotFound"); return;}
   String content = file.readString();
   file.close();
-  content.replace(CACHE_VERSION_PLACEHOLDER, readCacheVersion());
-  // Must never be cached -- it's the one file that always has to reflect the
-  // current version, same reasoning as .cache-version itself.
-  server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  content.replace(CACHE_VERSION_PLACEHOLDER, version);
   server.send(200, "application/javascript", content);
 }
 
@@ -247,8 +264,25 @@ bool handleFileRead(String path){
     // a long-lived cache header. This is scoped to that exact filename, not
     // dotfiles in general -- any other file, dotfile or not, still gets the
     // standard caching/cache-busting treatment above.
-    if(server.hasArg("v") && filename != ".cache-version")
+    if(server.hasArg("v") && filename != ".cache-version"){
       server.sendHeader("Cache-Control", "public, max-age=31536000, immutable");
+    } else if(filename != ".cache-version"){
+      // No "?v=" means this wasn't reached through one of assetloader.js's
+      // own cache-busted URLs -- index.html above all, since nothing has run
+      // yet at the point it's requested to add one. Previously this sent no
+      // cache directive at all here, leaving it to each browser's own
+      // heuristics -- the same category of bug already found and fixed for
+      // /cmd's polling responses. ETag against .cache-version instead (see
+      // handleAssetLoader()'s matching comment for why that value, and why
+      // Cache-Control is "no-cache" here, not "no-store").
+      String etag = "\"" + readCacheVersion() + "\"";
+      server.sendHeader("Cache-Control", "no-cache");
+      server.sendHeader("ETag", etag);
+      if(server.header("If-None-Match") == etag){
+        server.send(304, contentType, "");
+        return true;
+      }
+    }
     File file = SPIFFS.open(path, "r");
     size_t sent = server.streamFile(file, contentType);
     file.close();
@@ -538,6 +572,9 @@ static void handleCommand() {
   }
 
   server.sendHeader("Access-Control-Allow-Origin","*");
+  // Same URL shape on every poll -- without this, Safari (not Chrome) was
+  // caching it, serving stale spot values.
+  server.sendHeader("Cache-Control", "no-store");
 
   // NOTE: this used to be a single length-explicit server.send(replyBuf, replyLen)
   // call -- reasoning that once the whole reply is read (and its length known)
@@ -812,6 +849,12 @@ void setup(void){
   //SERVER INIT
   ArduinoOTA.setHostname(host);
   ArduinoOTA.begin();
+  // ESP8266WebServer discards incoming request headers by default -- this is
+  // what lets handleFileRead()/handleAssetLoader() actually see a client's
+  // If-None-Match via server.header(), for the ETag/304 conditional-GET path
+  // on index.html and assetloader.js (the two files that can't be reached
+  // through assetloader.js's own "?v=" cache-busted URLs).
+  server.collectHeaders("If-None-Match");
   //list directory
   server.on("/list", HTTP_GET, handleFileList);
   //cache-version-resolving script index.html's data-src/data-href elements load

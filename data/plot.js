@@ -38,6 +38,9 @@ var plot = {
         plot.chart = new Chart(document.getElementById("canvas"), {
             type: "line",
             options: {
+                // Fills .chart-container's height instead of a fixed aspect ratio.
+                responsive: true,
+                maintainAspectRatio: false,
                 animation: {
                     duration: 0
                 },
