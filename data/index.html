@@ -201,7 +201,7 @@
 					<img class="navimg" data-src="/icon-repeat.svg"><p class="navbar-text small-screen-hide">CAN MAPPING</p></a>
 				<a class="tablink" onclick="ui.openPage('wifi', this, 'white')">
 					<img class="navimg" data-src="/icon-wifi.svg"><p class="navbar-text small-screen-hide">WIFI SETTINGS</p></a>
-				<a class="tablink" onclick="ui.openPage('files', this, 'white')">
+				<a class="tablink" id="filesTabLink" onclick="ui.openPage('files', this, 'white')">
 					<img class="navimg" data-src="/icon-file-text.svg"><p class="navbar-text small-screen-hide">FILES</p></a>
 				<a class="tablink" onclick="ui.openPage('support', this, 'white')">
 					<img class="navimg" data-src="/icon-help-circle.svg"><p class="navbar-text small-screen-hide">SUPPORT</p></a>
@@ -302,14 +302,6 @@
 						<a href="#" class="beta-feature" onclick="ui.showOTAUpdateFirmwareModal();" hidden><button>
 							<img class="buttonimg" data-src="/icon-upload-cloud.svg">Over the air firmware update</button></a>
 
-						<h3 class="underline">Web Interface</h3>
-
-						<!-- upload file -->
-						<form id="uploadform" enctype="multipart/form-data" action="edit" method="POST">
-							<input id="updatefile" name="updatefile" type="file" onchange="ui.uploadFile(this);" hidden />
-							<label class="butt" for="updatefile"><img class="buttonimg" data-src="/icon-upload.svg">Upload file</label>
-						</form>
-
 					</div>
 
 					<div class="main-left">
@@ -327,7 +319,7 @@
 You can also program with a cable, see <a href="https://openinverter.org/forum/viewtopic.php?f=5&t=8">here</a> for more details.</p>
 
 						<h3>Web Interface Application</h3>
-						<p>You can apply updates to this web interface by uploading individual files. More information about updating the web interface can be found in its github repository <a href="https://github.com/jsphuebner/esp8266-web-interface">here</a>.</p>
+						<p>You can apply updates to this web interface by uploading individual files from the <a href="#" onclick="ui.openPage('files', document.getElementById('filesTabLink'), 'white'); return false;">Files</a> tab. More information about updating the web interface can be found in its github repository <a href="https://github.com/jsphuebner/esp8266-web-interface">here</a>.</p>
 					</div>
 
 				</div>
@@ -513,18 +505,20 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 						<button onclick="instruments.openPanelModal()">
 							<img class="buttonimg" data-src="/icon-save.svg">Open instrument panel</button>
 
+						<!-- Only 'Vehicle' actually has a factory default to restore today,
+						     but named generically (not "...Vehicle panel") since the action
+						     is really "restore every built-in panel back to its shipped
+						     state" -- there's just the one right now. Grouped with Open
+						     instrument panel above (both are panel-level actions), not
+						     Instruments below. -->
+						<button onclick="instruments.resetDefaultLayout()" class="instrument-subtle-action">
+							<img class="buttonimg" data-src="/icon-rotate-ccw.svg">Restore built-in panels</button>
+
 						<h3 class="underline">Instruments</h3>
 						<button onclick="instruments.setEditMode(!instruments.editMode)" id="instrumentsEditButton">
 							<img class="buttonimg" data-src="/icon-arrange.svg">Edit panel</button>
 						<button onclick="instruments.addWidget()">
 							<img class="buttonimg" data-src="/icon-plus-circle.svg">Add instrument</button>
-
-						<!-- Only 'Vehicle' actually has a factory default to restore today,
-						     but named generically (not "...Vehicle panel") since the action
-						     is really "restore every built-in panel back to its shipped
-						     state" -- there's just the one right now. -->
-						<button onclick="instruments.resetDefaultLayout()" class="instrument-subtle-action">
-							<img class="buttonimg" data-src="/icon-rotate-ccw.svg">Restore built-in panels</button>
 					</div>
 
 					<div class="main-left">
@@ -619,8 +613,8 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 						<h2>Access Point Settings</h2>
 						Here you can specify SSID and password of the access point that is created by the inverter.
 						<form id="wifiStationForm" enctype="multipart/form-data" action="wifi" method="POST" onsubmit="return false;">
-							<p><label for="apSSID">AP SSID: </label><input id="apSSID" name="apSSID" type="text" autocomplete="off"/></p>
-							<p><label for="apPW">AP WPA2 Password: </label><input id="apPW" name="apPW" type="password" autocomplete="new-password" title="Must be at leat 8 characters long"/>
+							<p><label for="apSSID">AP SSID: </label><input class="wifi-text-input" id="apSSID" name="apSSID" type="text" autocomplete="off"/></p>
+							<p><label for="apPW">AP WPA2 Password: </label><input class="wifi-text-input" id="apPW" name="apPW" type="password" autocomplete="new-password" title="Must be at leat 8 characters long"/>
 								<a href="#" id="apPW-toggle" class="pw-toggle" onclick="wifi.togglePasswordVisibility('apPW'); return false;">Show</a></p><br>
 							<a href="#" onclick="wifi.wifiStationForm('wifiStationForm');"><button type="button">
 								<img class="buttonimg" data-src="/icon-check-circle.svg">Modify</button></a>
@@ -629,8 +623,8 @@ You can also program with a cable, see <a href="https://openinverter.org/forum/v
 						<h2>Station Settings</h2>
 						Here you can specify a Wifi network that the inverter joins.
 						<form id="wifiClientForm" enctype="multipart/form-data" action="wifi" method="POST" onsubmit="return false;">
-							<p><label for="staSSID">Network SSID: </label><input id="staSSID" name="staSSID" type="text" autocomplete="off"/></p>
-							<p><label for="staPW">WPA2 Password: </label><input id="staPW" name="staPW" type="password" autocomplete="new-password" />
+							<p><label for="staSSID">Network SSID: </label><input class="wifi-text-input" id="staSSID" name="staSSID" type="text" autocomplete="off"/></p>
+							<p><label for="staPW">WPA2 Password: </label><input class="wifi-text-input" id="staPW" name="staPW" type="password" autocomplete="new-password" />
 								<a href="#" id="staPW-toggle" class="pw-toggle" onclick="wifi.togglePasswordVisibility('staPW'); return false;">Show</a></p>
 							Current IP Address: <span id="staIP"></span>
 							<a href="#" onclick="wifi.wifiStationForm('wifiClientForm');"><button type="button">

@@ -614,6 +614,14 @@ tr:hover {
     display: block;
 }
 
+/* Default text input width (browser default, ~20 characters) doesn't fit a
+   full SSID -- these can legitimately run up to 32 characters. */
+.wifi-text-input {
+    width: 300px;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
 /* plot */
 
 .plotField {
